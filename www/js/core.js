@@ -454,6 +454,16 @@
     return { brokerage, stt, exch, sebi, stamp, gst, total: +total.toFixed(2) };
   }
 
+  // index options (NSE): STT 0.15% of sell premium from 1 Apr 2026, exchange 0.03503%, stamp 0.003% buy
+  function optionCharges(qty, buyPx, sellPx, cfg) {
+    cfg = cfg || {};
+    const flat = cfg.brokeragePerOrder == null ? 20 : +cfg.brokeragePerOrder;
+    const bt = qty * buyPx, st = qty * sellPx, turnover = bt + st;
+    const brokerage = 2 * flat, stt = st * 0.0015, exch = turnover * 0.0003503, sebi = turnover * 0.000001, stamp = bt * 0.00003;
+    const gst = 0.18 * (brokerage + exch + sebi);
+    return { brokerage, stt, exch, sebi, stamp, gst, total: +(brokerage + stt + exch + sebi + stamp + gst).toFixed(2) };
+  }
+
   // ------------------------------------------------------------ 6. budget / sizing
   const DEFAULT_RULES = {
     budget: 50000, cashBufferPct: 10, maxPositionPct: 75, maxOrder: 40000, minOrder: 500,
@@ -499,9 +509,10 @@
     ctx = ctx || {};
     const ms = marketStatus(ctx.tsNow, ctx.extraHolidays);
     const today = ms.t.date;
-    const js = (ctx.journal || []).filter((j) => j.date === today);
+    const js = (ctx.journal || []).filter((j) => j.date === today && j.kind !== "scalp");
     const entriesToday = js.length;
-    const realizedLoss = js.filter((j) => j.status === "closed" && j.pnl < 0).reduce((a, j) => a - j.pnl, 0);
+    // one daily loss limit: when the app passes today's net realised P&L (day trades + scalps + logged trades) use it
+    const realizedLoss = ctx.dayRealised != null ? Math.max(0, -ctx.dayRealised) : js.filter((j) => j.status === "closed" && j.pnl < 0).reduce((a, j) => a - j.pnl, 0);
     const openRisk = js.filter((j) => j.status === "open").reduce((a, j) => a + (j.maxLoss || 0), 0);
     const checks = [];
     const add = (name, ok, msg) => checks.push({ name, ok, msg });
@@ -515,7 +526,7 @@
     add("Reward : risk", rr >= r.minRR - 1e-9, rr.toFixed(2) + " vs minimum " + r.minRR);
     const dayRisk = realizedLoss + openRisk + (isFinite(loss) ? loss : 0);
     add("Daily loss limit", dayRisk <= r.maxDailyLoss + 0.005,
-      "Today: ₹" + realizedLoss.toFixed(0) + " lost + ₹" + openRisk.toFixed(0) + " open risk + this ₹" + (isFinite(loss) ? loss.toFixed(0) : "∞") + " = ₹" + dayRisk.toFixed(0) + " vs ₹" + r.maxDailyLoss);
+      "Today: ₹" + realizedLoss.toFixed(0) + " net loss (all trades) + ₹" + openRisk.toFixed(0) + " open risk + this ₹" + (isFinite(loss) ? loss.toFixed(0) : "∞") + " = ₹" + dayRisk.toFixed(0) + " vs ₹" + r.maxDailyLoss);
     add("Trades per day", entriesToday < r.maxTradesPerDay, entriesToday + " taken today, limit " + r.maxTradesPerDay);
     const a = parseHHMM(r.entryAfter), b = parseHHMM(r.entryBefore);
     const inWin = ms.open && ms.t.min >= a && ms.t.min < b;
@@ -632,7 +643,7 @@
     parseYahooChart, sessionsOf, fullSessions, completeDaily, rsi, sma, atr,
     findSetups, scanDailyOne, orbCheck, tagHeadline, entryTimer, roundTick, exitPlan,
     mulberry32, buildPool, simulate, historyReplay, verdict, charges, sizePosition, riskCheck,
-    evalAlert, parseFundamentals, summarizeEarnings, parseCSV, parseDeals,
+    evalAlert, optionCharges, parseFundamentals, summarizeEarnings, parseCSV, parseDeals,
   };
   root.SRKCore = SRK;
   if (typeof module !== "undefined" && module.exports) module.exports = SRK;

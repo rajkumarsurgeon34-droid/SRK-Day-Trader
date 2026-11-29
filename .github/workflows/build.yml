@@ -15,36 +15,45 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: node tests/core.test.js
+      - name: Engine tests (day trade, scalp, SRK Trading skills)
+        run: |
+          node tests/core.test.js
+          node tests/scalp.test.js
+          node --test tests/st/logic.test.mjs
 
   android:
     needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21 }
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: "1" }
-      - name: Create Android project
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Put the app pages into the Android shell
         run: |
-          npx cap add android
-          npx capacitor-assets generate --android --assetPath assets \
-            --iconBackgroundColor '#0b0f14' --iconBackgroundColorDark '#0b0f14' \
-            --splashBackgroundColor '#0b0f14' --splashBackgroundColorDark '#0b0f14'
-          npx cap sync android
-          node scripts/android.js
-      - name: Use the fixed SRK signing key (updates install over the old app)
-        run: node scripts/signing.js
+          mkdir -p android/app/src/main/assets
+          rm -rf android/app/src/main/assets/www
+          cp -r www android/app/src/main/assets/www
       - name: Build APK
         working-directory: android
+        shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../SRK-DayTrader.apk
+          set -o pipefail
+          gradle assembleRelease --console=plain 2>&1 | tee build.log
+      - name: Report build errors
+        if: failure()
+        working-directory: android
+        shell: bash
+        run: |
+          grep -E "error:|e: |What went wrong|FAILURE|Exception|Could not|> " build.log | grep -v "^> Task" | head -20 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+      - name: Check the APK
+        working-directory: android
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          unzip -p "$APK" 'classes*.dex' | grep -a -q 'Lcom/shazverse/srkdaytrader/MainActivity;' || { echo 'MainActivity missing'; exit 1; }
+          for f in assets/www/js/app.js assets/www/js/scalp.js assets/www/st/app.js; do unzip -l "$APK" | grep -q "$f" || { echo "$f missing"; exit 1; }; done
+          cp "$APK" ../SRK-DayTrader.apk
       - uses: actions/upload-artifact@v4
         with: { name: SRK-DayTrader-apk, path: SRK-DayTrader.apk }
 
@@ -71,15 +80,15 @@ jobs:
         with: { path: out, merge-multiple: true }
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: SRK Day Trader v1.0.${{ github.run_number }}
+          tag_name: v1.1.${{ github.run_number }}
+          name: SRK Day Trader v1.1.${{ github.run_number }}
           make_latest: true
           body: |
             **SRK-DayTrader.apk** — open on your Android phone to install or update (allow "Install unknown apps" if asked).
             **SRK-DayTrader-Setup.exe** — Windows 11 installer (if SmartScreen warns: More info → Run anyway).
 
-            NSE intraday: Scanner, News, Entry Timer, Exit Planner, Time Machine, Budget, Risk, Order Ticket, Alerts, Earnings, Bulk & Block deals.
-            Analysis only — it never places an order.
+            Now one app: Day trade (NSE shares) + Scalp desk (ScalpDesk, index options) + SRK Trading skills (option chain, strategies, regime, FII/DII, screener, sizing, charges), with live Angel One / HDFC Securities data.
+            One journal and one daily loss limit. Never places a real order — scalps are paper trades.
           files: |
             out/SRK-DayTrader.apk
             out/SRK-DayTrader-Setup.exe

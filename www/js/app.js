@@ -49,31 +49,30 @@
   }
 
   // ------------------------------------------------------------ notifications
-  const LN = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications;
   async function askNotify() {
     try {
-      if (LN()) { const p = await LN().requestPermissions(); return p.display === "granted"; }
+      if (window.SRKNative && window.SRKNative.showAlert) return true;   // Android asks at start-up; Windows needs no permission
       if (window.Notification) return (await Notification.requestPermission()) === "granted";
     } catch (e) { /* ignore */ }
     return false;
   }
-  let notifId = 1;
   function notify(title, body) {
     toast(title + ": " + body, 5000);
     try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ }
     try {
-      if (LN()) LN().schedule({ notifications: [{ id: (Date.now() % 100000) * 10 + (notifId++ % 10), title, body }] });
+      if (window.SRKNative && window.SRKNative.showAlert) window.SRKNative.showAlert(title, body);
       else if (window.Notification && Notification.permission === "granted") new Notification(title, { body });
     } catch (e) { /* ignore */ }
   }
 
   // ------------------------------------------------------------ navigation
   const TABS = [
-    ["today", "Today", "◉"], ["scan", "Scanner", "⌕"], ["trade", "Trade Desk", "⇅"], ["journal", "Journal", "▤"],
+    ["today", "Today", "◉"], ["scalp", "Scalp desk", "⚡"], ["market", "Market Read", "◎"], ["scan", "Scanner", "⌕"], ["trade", "Trade Desk", "⇅"],
+    ["options", "Options", "⛓"], ["markets", "Markets & flows", "▲"], ["stscan", "Screener & sectors", "▦"], ["tools", "Size & charges", "⚖"], ["journal", "Journal", "▤"],
     ["news", "News", "✉"], ["alerts", "Alerts", "⏰"], ["earnings", "Earnings", "₹"], ["deals", "Bulk & Block", "⛁"],
     ["settings", "Rules & Settings", "⚙"], ["about", "About", "ⓘ"],
   ];
-  const BOTTOM = ["today", "scan", "trade", "journal", "more"];
+  const BOTTOM = ["today", "scalp", "trade", "journal", "more"];
   let current = "today";
   function nav() {
     $("#sidenav").innerHTML = TABS.map(([k, l, i]) => `<button data-go="${k}" class="${k === current ? "on" : ""}"><span>${i}</span>${l}</button>`).join("");
@@ -81,7 +80,7 @@
     $("#bottom").innerHTML = BOTTOM.map((k) => {
       const t = TABS.find((x) => x[0] === k) || ["more", "More", "☰"];
       const on = k === current || (k === "more" && more);
-      return `<button data-go="${k}" class="${on ? "on" : ""}"><span class="ic">${t[2]}</span>${t[1].split(" ")[0]}</button>`;
+      return `<button data-go="${k}" class="${on ? "on" : ""}"><span class="ic">${t[2]}</span>${k === "trade" ? "Day trade" : t[1].split(" ")[0]}</button>`;
     }).join("");
   }
   function go(k) { current = k; nav(); render(); window.scrollTo(0, 0); }
@@ -109,8 +108,8 @@
   VIEWS.today = (v) => {
     const ms = C.marketStatus(null, extraHolidays());
     const r = rules();
-    const j = journal().filter((x) => x.date === ms.t.date);
-    const realized = j.filter((x) => x.status === "closed").reduce((a, x) => a + (x.pnl || 0), 0);
+    const j = journal().filter((x) => x.date === ms.t.date && x.kind !== "scalp");
+    const realized = dayRealised();
     const openRisk = j.filter((x) => x.status === "open").reduce((a, x) => a + (x.maxLoss || 0), 0);
     const nextHol = Object.keys(Object.assign({}, C.NSE_HOLIDAYS, extraHolidays())).sort().find((d) => d >= ms.t.date);
     v.innerHTML = `
@@ -121,8 +120,9 @@
           <div class="muted small">${esc(ms.t.date)} · ${C.clock12(ms.t.min)} IST · Next holiday: ${nextHol ? esc(nextHol + " (" + (C.holidayName(nextHol, extraHolidays())) + ")") : "—"}</div></div>
         </div>
         <div class="grid" style="margin-top:12px">
-          <div class="stat"><span>Trades today</span><b>${j.length} / ${r.maxTradesPerDay}</b></div>
-          <div class="stat"><span>Realised P&amp;L</span><b class="${cls(realized)}">${inr(realized, 0)}</b></div>
+          <div class="stat"><span>Day trades today</span><b>${j.length} / ${r.maxTradesPerDay}</b></div>
+          <div class="stat"><span>Scalps today</span><b>${scalpJournal().filter((x) => x.date === ms.t.date).length}</b></div>
+          <div class="stat"><span>Realised P&amp;L (all, after charges)</span><b class="${cls(realized)}">${inr(realized, 0)}</b></div>
           <div class="stat"><span>Open risk</span><b>${inr(openRisk, 0)}</b></div>
           <div class="stat"><span>Daily loss limit</span><b>${inr(r.maxDailyLoss, 0)}</b></div>
         </div>
@@ -131,9 +131,11 @@
       <div class="btns"><button class="b" data-go="settings">Edit watchlist</button><button class="b" id="refreshWl">Refresh</button></div>
       <h2>One trade, step by step</h2>
       <div class="card small">
+        <p><b>8:45</b> — <a href="#" data-go="markets" class="up">Markets &amp; flows</a> (regime, FII/DII) and <a href="#" data-go="market" class="up">Market Read</a> for Nifty / Bank Nifty.</p>
         <p><b>9:00</b> — <a href="#" data-go="scan" class="up">Scanner</a>: daily setups across Nifty stocks, then <a href="#" data-go="news" class="up">News</a> on what it found.</p>
         <p><b>9:30</b> — Opening-range breakout scan (first 15 min high).</p>
-        <p><b>Trade Desk</b> — Entry timer → Exit plan → Time Machine odds → Size in ₹ → Risk check → Order ticket.</p>
+        <p><b>Scalp desk</b> — option chain, gate, sizing and paper scalps on Nifty / Bank Nifty options.</p>
+        <p><b>Day trade</b> — Entry timer → Exit plan → Time Machine odds → Size in ₹ → Risk check → Order ticket.</p>
         <p><b>${esc(r.flatBy)}</b> — Be flat. MIS positions are auto-squared off by brokers around 3:15–3:20 PM.</p>
       </div>
       <div class="note">Day trading loses most people money. This app finds and checks setups; it does not predict, and it never places an order.</div>`;
@@ -394,7 +396,7 @@
     const box = $("#s5", v), o = desk.order;
     box.innerHTML = `<div class="card step wait"><div class="step-h"><span class="num">5</span><b>Risk manager</b></div><p class="muted">Getting a fresh price…</p></div>`;
     let fresh = null; try { fresh = (await D.quote(o.sym)).price; } catch (e) { /* fresh price optional */ }
-    const rc = C.riskCheck(o, rules(), { freshPrice: fresh, journal: journal(), extraHolidays: extraHolidays() });
+    const rc = C.riskCheck(o, rules(), { freshPrice: fresh, journal: journal(), extraHolidays: extraHolidays(), dayRealised: dayRealised() });
     desk.risk = rc; saveDesk();
     const pass = rc.verdict === "PASS";
     box.innerHTML = `<div class="card step ${pass ? "done" : "bad"}"><div class="step-h"><span class="num">5</span><b>Risk manager</b></div>
@@ -440,22 +442,37 @@ Square off : by ${r.flatBy} IST`;
     };
   }
 
-  // ---------------------------------------------------------- Journal
+  // ---------------------------------------------------------- Journal (day trades + scalps + SRK Trading log)
+  let jTab = "trades";
   VIEWS.journal = (v) => {
+    const subs = [["trades", "All trades"], ["coach", "Scalp coach"], ["log", "Log a trade"], ["review", "Review"]];
+    v.innerHTML = `<h1>Journal</h1><div class="seg2">${subs.map(([k, l]) => `<button data-jt="${k}" class="${jTab === k ? "on" : ""}">${l}</button>`).join("")}</div><div id="jv"></div>`;
+    v.querySelectorAll("[data-jt]").forEach((b) => (b.onclick = () => { jTab = b.dataset.jt; render(); }));
+    const box = $("#jv", v);
+    if (jTab === "log" || jTab === "review") {
+      box.className = "st";
+      whenST((st) => st.mount(box, "journal", jTab === "log" ? "today" : "review"));
+      return;
+    }
+    if (jTab === "coach") return coachView(box);
     const j = journal(), today = C.ist(C.nowSec()).date, r = rules();
-    const open = j.filter((x) => x.status === "open"), closed = j.filter((x) => x.status === "closed").slice().reverse();
-    const todayPnl = j.filter((x) => x.date === today && x.status === "closed").reduce((a, x) => a + x.pnl, 0);
-    const all = closed.reduce((a, x) => a + x.pnl, 0), wins = closed.filter((x) => x.pnl > 0).length;
-    v.innerHTML = `<h1>Journal</h1>
-      <div class="grid"><div class="stat"><span>Today</span><b class="${cls(todayPnl)}">${inr(todayPnl, 0)}</b></div><div class="stat"><span>All time</span><b class="${cls(all)}">${inr(all, 0)}</b></div>
+    const own = window.STApp ? window.STApp.ownJournal().map((t) => window.STApp.enrichTrade(t)) : [];
+    const open = j.filter((x) => x.status === "open");
+    const closed = j.filter((x) => x.status === "closed").map((x) => Object.assign({ src: x.kind === "scalp" ? "Scalp" : "Day trade" }, x))
+      .concat(own.map((t) => ({ id: t.id, date: t.date, time: t.time, sym: t.symbol, qty: t.qty, entry: t.entry, exit: t.exit, pnl: t.net, charges: t.charges, src: "Logged", setup: t.setup })))
+      .sort((a, b) => ((b.date || "") + (b.time || "")).localeCompare((a.date || "") + (a.time || "")));
+    const todayPnl = dayRealised();
+    const all = closed.reduce((a, x) => a + (x.pnl || 0), 0), wins = closed.filter((x) => x.pnl > 0).length;
+    box.innerHTML = `
+      <div class="grid"><div class="stat"><span>Today (net)</span><b class="${cls(todayPnl)}">${inr(todayPnl, 0)}</b></div><div class="stat"><span>All time (net)</span><b class="${cls(all)}">${inr(all, 0)}</b></div>
       <div class="stat"><span>Win rate</span><b>${closed.length ? (wins / closed.length * 100).toFixed(0) + "%" : "—"}</b></div><div class="stat"><span>Closed trades</span><b>${closed.length}</b></div></div>
-      <h2>Open (${open.length})</h2><div class="list">${open.map((x) => `<div class="item"><div class="top"><b>${esc(x.sym)} · ${x.qty} @ ${inr(x.entry)}</b><span class="muted small">${esc(x.date)} ${esc(x.time || "")}</span></div>
+      <h2>Open day trades (${open.length})</h2><div class="list">${open.map((x) => `<div class="item"><div class="top"><b>${esc(x.sym)} · ${x.qty} @ ${inr(x.entry)}</b><span class="muted small">${esc(x.date)} ${esc(x.time || "")}</span></div>
         <div class="muted small">Stop ${inr(x.stop)} · Target ${inr(x.target)} · Max loss ${inr(x.maxLoss)}</div>
-        <div class="btns"><button class="b sm" data-close="${x.id}">Close trade</button><button class="b sm" data-flat="${x.id}">Sell ticket</button></div></div>`).join("") || `<div class="muted">No open trades.</div>`}</div>
-      <h2>Closed</h2><div class="list">${closed.slice(0, 60).map((x) => `<div class="item"><div class="top"><b>${esc(x.sym)} · ${x.qty} sh</b><b class="${cls(x.pnl)}">${inr(x.pnl)}</b></div>
-        <div class="muted small">${esc(x.date)} · in ${inr(x.entry)} → out ${inr(x.exit)} · ${esc(x.outcome || "")} · charges ${inr(x.charges)} · ${x.R == null ? "" : x.R.toFixed(2) + "R"}</div></div>`).join("") || `<div class="muted">No closed trades yet.</div>`}</div>
+        <div class="btns"><button class="b sm" data-close="${x.id}">Close trade</button><button class="b sm" data-flat="${x.id}">Sell ticket</button></div></div>`).join("") || `<div class="muted">No open day trades. Open scalps are on the Scalp desk.</div>`}</div>
+      <h2>Closed</h2><div class="list">${closed.slice(0, 80).map((x) => `<div class="item"><div class="top"><b>${esc(x.sym)} · ${x.qty} <span class="tag ${x.src === "Scalp" ? "y" : x.src === "Logged" ? "" : "g"}">${x.src}</span></b><b class="${cls(x.pnl)}">${inr(x.pnl)}</b></div>
+        <div class="muted small">${esc(x.date)} ${esc(x.time || "")} · in ${inr(x.entry)} → out ${inr(x.exit)} · ${esc(x.outcome || x.exitReason || x.setup || "")} · charges ${inr(x.charges)}${x.R == null ? "" : " · " + x.R.toFixed(2) + "R"}</div></div>`).join("") || `<div class="muted">No closed trades yet.</div>`}</div>
       <div class="btns"><button class="b" id="exp">Export CSV</button></div>`;
-    v.querySelectorAll("[data-close]").forEach((b) => (b.onclick = async () => {
+    box.querySelectorAll("[data-close]").forEach((b) => (b.onclick = async () => {
       const jj = journal(), x = jj.find((t) => t.id === b.dataset.close);
       const p = await ask("Exit price for " + x.sym + " (₹)"); if (!p) return;
       const exit = +p, ch = C.charges(x.qty, x.entry, exit, r).total;
@@ -465,15 +482,29 @@ Square off : by ${r.flatBy} IST`;
       S.set("alerts", alerts().filter((a) => a.trade !== x.id));
       toast("Closed: " + inr(x.pnl)); render();
     }));
-    v.querySelectorAll("[data-flat]").forEach((b) => (b.onclick = () => {
+    box.querySelectorAll("[data-flat]").forEach((b) => (b.onclick = () => {
       const x = journal().find((t) => t.id === b.dataset.flat);
       copy("SELL " + x.qty + " " + x.sym + " (NSE) — Intraday / MIS — MARKET (square off). Cancel the open stop-loss and target orders first.");
     }));
-    $("#exp", v).onclick = () => {
-      const rows = [["date", "time", "symbol", "qty", "entry", "stop", "target", "exit", "charges", "pnl", "status"]].concat(journal().map((x) => [x.date, x.time, x.sym, x.qty, x.entry, x.stop, x.target, x.exit || "", x.charges || "", x.pnl || "", x.status]));
+    $("#exp", box).onclick = () => {
+      const rows = [["date", "time", "type", "symbol", "qty", "entry", "exit", "charges", "net_pnl"]].concat(closed.map((x) => [x.date, x.time || "", x.src, x.sym, x.qty, x.entry, x.exit || "", x.charges || "", x.pnl || ""]));
       copy(rows.map((r) => r.join(",")).join("\n")); toast("Journal CSV copied — paste into SRK Sheets or Excel");
     };
   };
+  function coachView(box) {
+    const SC = window.SRKScalp; if (!SC) { box.innerHTML = ""; return; }
+    const days = S.get("coachDays", 30), c = SC.Hub.coach(days);
+    box.innerHTML = `<div class="seg2">${[7, 30, 90].map((d) => `<button data-cd="${d}" class="${d === days ? "on" : ""}">${d} days</button>`).join("")}</div>` +
+      (!c.ready ? `<div class="card muted">${esc(c.reason)}</div>` : `
+      <div class="grid"><div class="stat"><span>Scalps</span><b>${c.overall.trades}</b></div><div class="stat"><span>Net</span><b class="${cls(c.overall.net)}">${inr(c.overall.net, 0)}</b></div>
+        <div class="stat"><span>Win rate</span><b>${c.overall.winRate}%</b></div><div class="stat"><span>Expectancy</span><b class="${cls(c.overall.expectancy)}">${inr(c.overall.expectancy, 0)}</b></div>
+        <div class="stat"><span>Profit factor</span><b>${c.overall.profitFactor == null ? "—" : c.overall.profitFactor}</b></div><div class="stat"><span>Average R</span><b>${c.overall.avgR == null ? "—" : c.overall.avgR}</b></div></div>
+      <h2>What the numbers say</h2>${c.findings.map((f) => `<div class="item"><div class="${f.kind === "leak" ? "down" : "up"}"><b>${f.kind === "leak" ? "Leak" : "Edge"} · ${esc(f.area)}</b></div><div class="small">${esc(f.text)}</div><div class="small warn">Rule: ${esc(f.rule)}</div></div>`).join("") || `<div class="muted small">Need at least 4 scalps in a group for findings.</div>`}
+      <h2>By time of day</h2><div class="card scroll"><table><tr><th>Time</th><th>Trades</th><th>Net</th><th>Win %</th></tr>${c.byTime.map((g) => `<tr><td>${esc(g.key)}</td><td>${g.trades}</td><td class="${cls(g.net)}">${inr(g.net, 0)}</td><td>${g.winRate}%</td></tr>`).join("")}</table></div>
+      <h2>Discipline</h2><div class="card small">Revenge trades: ${c.discipline.revengeTrades.trades} (${inr(c.discipline.revengeTrades.net, 0)}) · over a gate warning: ${c.discipline.gateOverrides.trades} (${inr(c.discipline.gateOverrides.net, 0)}) · size-up after a loss: ${c.discipline.sizeUpAfterLoss.trades} · stops hit: ${c.discipline.stopsHit} · manual exits: ${c.discipline.manualExits}</div>
+      <p class="muted small">${esc(c.note)}</p>`);
+    box.querySelectorAll("[data-cd]").forEach((b) => (b.onclick = () => { S.set("coachDays", +b.dataset.cd); coachView(box); }));
+  }
 
   // ---------------------------------------------------------- News
   let newsSym = null;
@@ -635,9 +666,14 @@ Square off : by ${r.flatBy} IST`;
         <h3>Extra market holidays</h3><p class="muted small">2026 NSE holidays are built in. Add 2027 dates when NSE publishes them, one per line: <code>2027-01-26 Republic Day</code></p>
         <textarea id="hol" rows="4">${esc(Object.keys(extraHolidays()).map((d) => d + " " + extraHolidays()[d]).join("\n"))}</textarea>
         <div class="btns"><button class="b pri" id="save2">Save lists</button></div></div>
+      <div class="card"><h3>Live data — Angel One / HDFC Securities</h3><p class="small muted">Log in with your broker's API (keys stay on this device) for a live option chain and index prices on the Scalp desk, Options and Markets screens. Without it, free delayed data is used.</p>
+        <div class="btns"><button class="b pri" id="brokerSet">Broker login &amp; SRK Trading settings</button></div></div>
+      <div class="card" id="scalpSet"></div>
       <div class="card"><h3>Backup</h3><p class="muted small">Copy all your rules, journal and alerts as text, or restore from a copy.</p>
         <div class="btns"><button class="b" id="bk">Copy backup</button><button class="b" id="rs">Restore</button></div></div>`;
     $('[data-k="misLeverage"]', v).value = String(r.misLeverage || 1);
+    $("#brokerSet", v).onclick = () => whenST((st) => st.openSettings());
+    if (SRKApp.scalpSettings) SRKApp.scalpSettings($("#scalpSet", v));
     $("#save", v).onclick = () => {
       const o = {};
       v.querySelectorAll("[data-k]").forEach((el) => {
@@ -666,18 +702,69 @@ Square off : by ${r.flatBy} IST`;
   // ---------------------------------------------------------- More + About
   VIEWS.more = (v) => {
     v.innerHTML = `<h1>More</h1><div class="menu">
-      ${[["news", "✉", "News Monitor", "Headlines that move your stocks"], ["alerts", "⏰", "Price Alerts", "Stop, target, square-off"], ["earnings", "₹", "Earnings Analyst", "What changed this quarter"],
+      ${[["market", "◎", "Market Read", "Bias, regime, breadth, global cues"], ["options", "⛓", "Options", "Chain, strategies, expiry"], ["markets", "▲", "Markets & flows", "Regime score, FII/DII"],
+        ["stscan", "▦", "Screener & sectors", "VCP, breakouts, sector rotation"], ["tools", "⚖", "Size & charges", "Lots, F&O charges, checklist"], ["scan", "⌕", "Day-trade scanner", "Nifty setups, opening range"],
+        ["news", "✉", "News Monitor", "Headlines that move your stocks"], ["alerts", "⏰", "Price Alerts", "Stop, target, square-off"], ["earnings", "₹", "Earnings Analyst", "What changed this quarter"],
         ["deals", "⛁", "Bulk & Block Deals", "Follow the big investors"], ["settings", "⚙", "Rules & Settings", "Capital, limits, watchlist"], ["about", "ⓘ", "About", "How SRK Day Trader works"]]
         .map(([k, i, t, s]) => `<button data-go="${k}"><span>${i}</span>${t}<small>${s}</small></button>`).join("")}</div>`;
   };
   VIEWS.about = (v) => {
     v.innerHTML = `<h1>SRK Day Trader</h1><div class="card">
-      <p><b>Version 1.0</b> · by Dr. M. Rajkumar · ShazVerse Technologies</p>
-      <p>Eleven day-trading tools for the NSE cash market, rebuilt for India from the open-source Day Trader skill pack (MIT, Jake Schincariol): Chart Scanner, News Monitor, Entry Timer, Exit Planner, Time Machine, Risk Manager, Budget Manager, Order Ticket, Price Alerts, Earnings Analyst and Bulk &amp; Block Deals.</p>
-      <p>Data: Yahoo Finance (NSE prices, may be delayed a few minutes; reported results), Google News, NSE archives. No sign-up, no API key.</p>
-      <p class="warn"><b>It never places an order.</b> Every ticket is copied into your broker app by you.</p>
+      <p><b>Version 1.1</b> · by Dr. M. Rajkumar · ShazVerse Technologies</p>
+      <p>One app for the Indian market, merged from three SRK projects:</p>
+      <p><b>Day trade</b> — eleven tools for the NSE cash market, rebuilt for India from the open-source Day Trader skill pack (MIT, Jake Schincariol): Chart Scanner, News Monitor, Entry Timer, Exit Planner, Time Machine, Risk Manager, Budget Manager, Order Ticket, Price Alerts, Earnings Analyst and Bulk &amp; Block Deals.</p>
+      <p><b>Scalp desk</b> — ScalpDesk's engines for Nifty, Bank Nifty, Fin Nifty and Midcap Nifty options: option chain with greeks, position sizer, market regime, circuit breaker, pre-trade gate, breadth, breakout plans, market read and coach. Paper trades on real prices.</p>
+      <p><b>Options, Markets, Screener, Tools</b> — the SRK Trading skills: option chain analysis, strategy builder, expiry calendar, market regime with FII/DII, sector rotation, stock screener, technicals, position sizer, F&amp;O charges, pre-trade checklist and risk guard, with live Angel One or HDFC Securities data.</p>
+      <p>One journal and one daily loss limit cover all three.</p>
+      <p>Data: Angel One SmartAPI or HDFC Securities (when you log in), Yahoo Finance (NSE prices, may be delayed a few minutes; reported results), Google News, NSE archives. No sign-up, no API key.</p>
+      <p class="warn"><b>It never places a real order.</b> Day-trade tickets are copied into your broker app by you; scalps are paper trades.</p>
       <p class="muted small">Not investment advice. Most intraday traders lose money; sizing to a max loss keeps each loss small, it does not make a trade win. SEBI's study found 7 in 10 individual intraday traders made losses.</p></div>`;
   };
+
+  // ---------------------------------------------------------- SRK Trading sections
+  function whenST(fn) {
+    if (window.STApp) return fn(window.STApp);
+    window.addEventListener("stapp-ready", () => fn(window.STApp), { once: true });
+  }
+  const ST_SECTION = { home: "markets", options: "options", scan: "stscan", tools: "tools", journal: "journal" };
+  const ST_TAB = { markets: "home", options: "options", stscan: "scan", tools: "tools" };
+  Object.keys(ST_TAB).forEach((sec) => {
+    VIEWS[sec] = (v) => {
+      v.innerHTML = `<div class="st" id="stv"><div class="card"><span class="spin"></span> Loading…</div></div>`;
+      whenST((st) => { if (current === sec) st.mount($("#stv", v), ST_TAB[sec]); });
+    };
+  });
+
+  // ---------------------------------------------------------- shared journal + one daily P&L
+  const scalpJournal = () => journal().filter((x) => x.kind === "scalp");
+  function addScalpToJournal(t) {
+    const j = journal(), ti = C.ist(Math.floor(t.closedAt / 1000));
+    j.push({ id: t.id, kind: "scalp", status: "closed", date: ti.date, time: C.hhmm(ti.min), sym: t.symbol, symbol: t.symbol, side: t.side, qty: t.qty, lots: t.lots,
+      entry: t.entry, exit: t.exit, gross: t.gross, charges: t.charges, pnl: t.pnl, exitReason: t.exitReason, slPts: t.slPts, riskRs: t.riskRs,
+      underlying: t.underlying, optionType: t.optionType, regime: t.regime, gate: t.gate, tag: t.tag, createdAt: t.createdAt, filledAt: t.filledAt, closedAt: t.closedAt });
+    S.set("journal", j);
+  }
+  // net realised P&L today: day trades + scalps + trades logged in the SRK Trading journal
+  function dayRealised(date) {
+    date = date || C.ist(C.nowSec()).date;
+    let n = journal().filter((x) => x.date === date && x.status === "closed").reduce((a, x) => a + (x.pnl || 0), 0);
+    if (window.STApp) n += window.STApp.ownJournal().filter((t) => t.date === date).reduce((a, t) => a + window.STApp.enrichTrade(t).net, 0);
+    return Math.round(n * 100) / 100;
+  }
+  // what the SRK Trading journal/risk guard sees from the other two
+  function sharedTrades() {
+    return journal().filter((x) => x.status === "closed").map((x) => ({
+      id: (x.kind === "scalp" ? "sc:" : "dt:") + x.id, date: x.date, time: x.kind === "scalp" ? x.time : x.time && /M$/.test(x.time) ? C.hhmm(C.parseHHMM(x.time.replace(/\s?[AP]M$/, "")) + (/PM$/.test(x.time) && !/^12:/.test(x.time) ? 720 : 0)) : x.time || "",
+      symbol: x.sym, segment: x.kind === "scalp" ? "options" : "equity_intraday", side: x.side || "BUY", qty: x.qty, entry: x.entry, exit: x.exit,
+      setup: x.kind === "scalp" ? x.tag || "Scalp" : "Day trade", shared: x.kind === "scalp" ? "Scalp" : "Day trade",
+    }));
+  }
+  const SRKApp = window.SRKApp = {
+    views: VIEWS, render, go, current: () => current, toast, notify, askNotify, ask, copy, esc, inr, pct, cls,
+    rules, extraHolidays, journal, scalpJournal, addScalpToJournal, dayRealised, sharedTrades,
+    goST: (tab, sub) => { const sec = ST_SECTION[tab] || "markets"; if (sec === "journal") { jTab = sub === "review" ? "review" : "log"; } go(sec); },
+  };
+  whenST(() => { if (ST_TAB[current]) render(); });
 
   // ------------------------------------------------------------ boot
   nav(); render(); tickClock();
@@ -685,9 +772,11 @@ Square off : by ${r.flatBy} IST`;
   setInterval(pollAlerts, 60000);
   setTimeout(pollAlerts, 4000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickClock(); pollAlerts(); } });
-  // Android back button
-  try {
-    const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-    if (App) App.addListener("backButton", () => { if (current !== "today") go(BOTTOM.indexOf(current) >= 0 ? "today" : "more"); else App.exitApp(); });
-  } catch (e) { /* not on Android */ }
+  // Android back button (the app shell calls window.srkBack; false = leave the app)
+  window.srkBack = () => {
+    const m = document.querySelector(".modal"); if (m) { m.remove(); return true; }
+    if (window.STApp && window.STApp.closeSheet()) return true;
+    if (current !== "today") { go(BOTTOM.indexOf(current) >= 0 ? "today" : "more"); return true; }
+    return false;
+  };
 })();

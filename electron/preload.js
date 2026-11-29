@@ -1,2 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
-contextBridge.exposeInMainWorld("srkDesktop", { fetch: (url) => ipcRenderer.invoke("srk-fetch", url), platform: "windows" });
+const pkg = require("../package.json");
+contextBridge.exposeInMainWorld("srkDesktop", {
+  platform: "windows",
+  version: pkg.version,
+  call: (fn, args) => ipcRenderer.invoke("srk-native", fn, args),
+});

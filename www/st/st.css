@@ -1,0 +1,63 @@
+/* SRK Trading styles, scoped under .st inside SRK Day Trader (larger text for readability) */
+.st{--bg:#0b0f14;--card:#121821;--card2:#18202b;--line:#263142;--txt:#f2f5f9;--mut:#a9b6c6;--g:#22c55e;--r:#f04444;--y:#f5b301;--b:#4ea1ff;--rad:14px;font-size:16px;line-height:1.5;color:var(--txt)}
+@keyframes s{to{transform:rotate(360deg)}}
+.st .badge{border:1px solid var(--line);background:var(--card);color:var(--mut);border-radius:999px;padding:4px 10px;font-size:12px}
+.st .badge.live{color:var(--g);border-color:#1f5c38}
+.st .icon{background:none;border:0;color:var(--txt);font-size:22px;padding:2px 6px}
+.st .seg{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;scrollbar-width:none}
+.st .seg button{flex:none;background:var(--card);border:1px solid var(--line);color:var(--mut);border-radius:999px;padding:6px 12px;font-size:13px}
+.st .seg button.on{background:var(--g);color:#04210f;border-color:var(--g);font-weight:600}
+.st .card{background:var(--card);border:1px solid var(--line);border-radius:var(--rad);padding:14px;margin-bottom:12px}
+.st .card h3{margin:0 0 8px;font-size:15px}
+.st .card h3 small{color:var(--mut);font-weight:400}
+.st .row{display:flex;gap:10px;align-items:center}
+.st .row>*{flex:1}
+.st .between{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.st .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.st .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.st .tile{background:var(--card2);border-radius:12px;padding:10px}
+.st .tile .k{color:var(--mut);font-size:12px}
+.st .tile .v{font-size:18px;font-weight:700}
+.st .up{color:var(--g)}
+.st .dn{color:var(--r)}
+.st .mut{color:var(--mut)}
+.st .warn{color:var(--y)}
+.st .small{font-size:12px}
+.st .big{font-size:28px;font-weight:800}
+.st .pill{display:inline-block;border-radius:999px;padding:3px 10px;font-weight:700;font-size:13px}
+.st .pill.g{background:#123d25;color:var(--g)}
+.st .pill.r{background:#4a1515;color:#ff8a8a}
+.st .pill.y{background:#47330b;color:var(--y)}
+.st .pill.b{background:#13284d;color:#8fb6ff}
+.st ul.notes{margin:6px 0 0;padding-left:18px}
+.st ul.notes li{margin:3px 0}
+.st label{display:block;font-size:12px;color:var(--mut);margin:8px 0 4px}
+.st input,.st select,.st textarea{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:10px;font:inherit}
+.st input:focus,.st select:focus,.st textarea:focus{outline:2px solid #1f5c38;border-color:var(--g)}
+.st .btn{display:inline-block;width:100%;background:var(--g);color:#04210f;border:0;border-radius:12px;padding:12px;font-weight:700;font-size:15px;margin-top:12px}
+.st .btn.sec{background:var(--card2);color:var(--txt);border:1px solid var(--line)}
+.st .btn.red{background:var(--r);color:#fff}
+.st .btn:disabled{opacity:.5}
+.st .btn.sm{width:auto;padding:8px 12px;font-size:13px;margin-top:0}
+.st table{width:100%;border-collapse:collapse;font-size:13px}
+.st th,.st td{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line)}
+.st th{color:var(--mut);font-weight:500}
+.st td:first-child,.st th:first-child{text-align:left}
+.st .scroll{overflow-x:auto}
+.st .atm{background:#16233d}
+.st .gauge{height:10px;border-radius:999px;background:linear-gradient(90deg,var(--r),var(--y),var(--g));position:relative;margin:10px 0 4px}
+.st .gauge i{position:absolute;top:-4px;width:4px;height:18px;background:#fff;border-radius:2px}
+.st .check{display:flex;gap:8px;align-items:center;margin:8px 0;color:var(--txt);font-size:14px}
+.st .check input{width:20px;height:20px}
+.st .spin{display:inline-block;width:16px;height:16px;border:2px solid var(--mut);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-3px}
+.sheet.st{position:fixed;inset:0;background:var(--bg);z-index:5;display:flex;flex-direction:column}
+.sheet.st header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.sheet.st header b{flex:1;font-size:17px}
+.sheet.st .body{flex:1;overflow-y:auto;padding:12px}
+.st .disc{font-size:11px;color:var(--mut);text-align:center;margin:16px 4px}
+.st svg text{fill:var(--mut);font-size:10px}
+.st .trade{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.st .err{color:#ff9b9b;font-size:13px}
+.st .small{font-size:13.5px}.st label{font-size:13.5px}.st .tile .k{font-size:13px}.st table{font-size:14px}.st .disc{font-size:12.5px}
+.sheet.st{background:var(--bg)}.sheet.st{padding-top:env(safe-area-inset-top,0px)}
+.sheet.st{z-index:25}.st .seg button{font-size:14.5px;padding:7px 13px}.st .card h3{font-size:17px}.st .btn{font-size:16px}

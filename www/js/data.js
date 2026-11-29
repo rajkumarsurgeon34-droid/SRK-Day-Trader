@@ -1,7 +1,7 @@
 /* SRK Day Trader — data layer. Free public sources only, no API keys:
    Yahoo Finance (NSE ".NS" charts, headlines, reported financials),
    Google News RSS (Indian business headlines) and NSE archives (bulk/block deals).
-   On Android the native HTTP bridge (CapacitorHttp) and on Windows the Electron
+   On Android the app shell's native bridge (SRKNative) and on Windows the Electron
    shell let these requests through without browser CORS limits.            */
 (function (root) {
   "use strict";
@@ -23,18 +23,30 @@
   const isElectron = !!(root.srkDesktop);
   const H = { "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Mobile Safari/537.36", "Accept": "*/*" };
 
-  async function get(url, type) {
-    let res;
-    if (isElectron && root.srkDesktop.fetch) {
-      const r = await root.srkDesktop.fetch(url);           // main-process fetch, no CORS
-      if (!r.ok) throw new Error("HTTP " + r.status);
+  // opts: { method, headers, body } — body is a string.
+  // On Android and Windows every request goes through the native bridge (no CORS, NSE cookies kept),
+  // shared with the SRK Trading data layer; in a plain browser it falls back to fetch.
+  let stWait = null;
+  function stReady() {
+    if (root.STApp) return Promise.resolve(root.STApp);
+    if (!stWait) stWait = new Promise((res) => root.addEventListener("stapp-ready", () => res(root.STApp), { once: true }));
+    return stWait;
+  }
+  async function request(url, type, opts) {
+    opts = opts || {};
+    const headers = Object.assign({}, opts.method === "POST" ? {} : H, opts.headers || {});
+    if (root.SRKNative) {
+      const st = await stReady();
+      const r = await st.data.http(opts.method || "GET", url, { headers, body: opts.body || null });
+      if (r.status < 200 || r.status >= 300) throw new Error("HTTP " + r.status + (r.text ? ": " + String(r.text).slice(0, 160) : ""));
       return type === "json" ? JSON.parse(r.text) : r.text;
     }
-    res = await fetch(url, { headers: H, cache: "no-store" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
+    const res = await fetch(url, { method: opts.method || "GET", headers, body: opts.body, cache: "no-store", credentials: "include" });
+    if (!res.ok) { let t = ""; try { t = await res.text(); } catch (e) { /* no body */ } throw new Error("HTTP " + res.status + (t ? ": " + t.slice(0, 160) : "")); }
     return type === "json" ? res.json() : res.text();
   }
-  const ysym = (s) => encodeURIComponent(s.indexOf(".") > 0 || s.indexOf("^") === 0 ? s : s + ".NS");
+  const get = (url, type) => request(url, type);
+  const ysym = (s) => encodeURIComponent(/[.^=]/.test(s) ? s : s + ".NS");
 
   async function chart(sym, range, interval) {
     let last;
@@ -104,5 +116,5 @@
     throw last;
   }
 
-  root.SRKData = { NIFTY50, NEXT50, get, chart, quote, pool, yahooNews, googleNews, fundamentals, deals, isElectron };
+  root.SRKData = { NIFTY50, NEXT50, get, request, chart, quote, pool, yahooNews, googleNews, fundamentals, deals, isElectron };
 })(typeof window !== "undefined" ? window : globalThis);

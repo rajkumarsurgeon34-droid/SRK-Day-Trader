@@ -60,11 +60,25 @@ def handle(route):
         res = [{"meta": {"type": ["quarterly" + k]}, "quarterly" + k: [{"asOfDate": f"202{5 + (i // 4)}-{[3,6,9,12][i % 4]:02d}-30", "reportedValue": {"raw": m * (1 + i * 0.03)}} for i in range(7)]}
                for k, m in [("TotalRevenue", 2.3e12), ("NetIncome", 1.9e11), ("OperatingIncome", 3.1e11), ("DilutedEPS", 14)]]
         return route.fulfill(status=200, content_type="application/json", body=json.dumps({"timeseries": {"result": res}}))
+    if "nseindia.com/api/option-chain-contract-info" in u:
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps({"expiryDates": ["01-Dec-2026", "08-Dec-2026"]}))
+    if "nseindia.com/api/option-chain" in u:
+        sym = q.get("symbol", ["NIFTY"])[0]; s5 = _series({"NIFTY": "^NSEI", "BANKNIFTY": "^NSEBANK"}.get(sym, "^NSEI"), "5d", "5m")["chart"]["result"][0]
+        spot = s5["indicators"]["quote"][0]["close"][-1]; step = 50 if sym == "NIFTY" else 100; atm = round(spot / step) * step
+        data = []
+        for k in range(-20, 21):
+            K = atm + k * step; d = (K - spot)
+            ce = max(0.5, -d if d < 0 else 0) + 60 * 2.718 ** (-abs(d) / (spot * 0.01)); pe = max(0.5, d if d > 0 else 0) + 60 * 2.718 ** (-abs(d) / (spot * 0.01))
+            data.append({"strikePrice": K, "expiryDate": "01-Dec-2026", "CE": {"lastPrice": round(ce, 2), "openInterest": int(90000 * 2.718 ** (-abs(K - (atm + 300)) / 400)) + 2000, "changeinOpenInterest": 1500 - 50 * k, "impliedVolatility": 11},
+                         "PE": {"lastPrice": round(pe, 2), "openInterest": int(110000 * 2.718 ** (-abs(K - (atm - 250)) / 400)) + 2000, "changeinOpenInterest": 2500 + 40 * k, "impliedVolatility": 12}})
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps({"records": {"expiryDates": ["01-Dec-2026", "08-Dec-2026"], "underlyingValue": spot, "data": data}}))
+    if "nseindia.com/option-chain" in u:
+        return route.fulfill(status=200, content_type="text/html", body="<html></html>")
     if "nseindia" in u:
         return route.fulfill(status=200, content_type="text/csv", body='Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price,Remarks\n27-NOV-2026,ABC,ABC Ltd,GOLDMAN SACHS FUND,BUY,"5,00,000",412.5,-\n27-NOV-2026,XYZ,XYZ Ltd,SOME HUF,SELL,120000,88.1,-\n')
     return route.continue_()
 
-out = "/home/claude/srk-daytrader/tests/shots"; os.makedirs(out, exist_ok=True)
+out = "/home/claude/srk-day-trader/tests/shots"; os.makedirs(out, exist_ok=True)
 errors = []
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
@@ -74,11 +88,11 @@ with sync_playwright() as pw:
         pg.on("console", lambda m: m.type == "error" and errors.append(m.text))
         pg.clock.install(time=NOW.timestamp())
         pg.route(re.compile(r"https://.*"), handle)
-        pg.goto("file:///home/claude/srk-daytrader/www/index.html")
+        pg.goto("http://127.0.0.1:8765/index.html")
         pg.wait_for_timeout(1500)
         pg.screenshot(path=f"{out}/{name}-today.png", full_page=name == "desktop")
         if name == "phone":
-            pg.click("#bottom [data-go=scan]"); pg.click("#daily"); pg.wait_for_timeout(2500); pg.screenshot(path=f"{out}/phone-scan.png")
+            pg.click("#bottom [data-go=more]"); pg.click("#view [data-go=scan]"); pg.click("#daily"); pg.wait_for_timeout(2500); pg.screenshot(path=f"{out}/phone-scan.png")
             pg.click("#orb"); pg.wait_for_timeout(2500); pg.screenshot(path=f"{out}/phone-orb.png")
             pg.click("#bottom [data-go=trade]"); pg.fill("#sym", "RELIANCE"); pg.click("#check"); pg.wait_for_timeout(1500)
             print("entry:", pg.inner_text("#s1")[:200].replace("\n", " | "))
@@ -94,18 +108,35 @@ with sync_playwright() as pw:
                         pg.click("#rec"); pg.wait_for_timeout(1500); pg.screenshot(path=f"{out}/phone-journal.png")
                         pg.click("[data-close]"); pg.fill("#askv", "1500"); pg.click("#asky"); pg.wait_for_timeout(400)
                         print("journal:", pg.inner_text("#view")[:200].replace("\n", " | "))
-            for k in ["news", "alerts", "earnings", "deals", "settings", "more"]:
-                pg.evaluate(f"document.querySelector('[data-go={k}]') ? 0 : 0")
-                pg.click("#bottom [data-go=more]") if k != "more" else None
-                pg.click(f"#view [data-go={k}]") if k != "more" else pg.click("#bottom [data-go=more]")
-                pg.wait_for_timeout(300)
+            # scalp desk
+            pg.click("#bottom [data-go=scalp]"); pg.wait_for_timeout(2500)
+            print("scalp src:", pg.inner_text("#srcLine")[:120].replace("\n", " | "))
+            pg.screenshot(path=f"{out}/phone-scalp.png", full_page=True)
+            toks = pg.query_selector_all("#chain [data-tok]"); toks[len(toks)//2 - 1].click(); pg.wait_for_timeout(400)
+            pg.fill("#sl", "8"); pg.dispatch_event("#sl", "change"); pg.wait_for_timeout(200)
+            pg.fill("#tg", "14"); pg.dispatch_event("#tg", "change"); pg.wait_for_timeout(300)
+            print("ticket:", pg.inner_text("#ticket")[:300].replace("\n", " | "))
+            pg.screenshot(path=f"{out}/phone-ticket.png", full_page=True)
+            pg.click("#place"); pg.wait_for_timeout(800)
+            print("positions:", pg.inner_text("#pos")[:200].replace("\n", " | "))
+            if pg.query_selector("[data-x]"): pg.click("[data-x]"); pg.wait_for_timeout(500)
+            print("after exit:", pg.inner_text("#pos")[:200].replace("\n", " | "))
+            for k in ["market", "options", "markets", "stscan", "tools", "news", "alerts", "earnings", "deals", "settings", "about"]:
+                pg.click("#bottom [data-go=more]"); pg.wait_for_timeout(200)
+                pg.click(f"#view [data-go={k}]"); pg.wait_for_timeout(2500 if k in ("market", "options", "markets") else 700)
                 if k == "earnings": pg.click("#eg"); pg.wait_for_timeout(800)
                 if k == "deals": pg.click("#dg"); pg.wait_for_timeout(800)
-                if k == "news": pg.wait_for_timeout(1500)
-                pg.screenshot(path=f"{out}/phone-{k}.png")
+                print(k + ":", pg.inner_text("#view")[:160].replace("\n", " | "))
+                pg.screenshot(path=f"{out}/phone-{k}.png", full_page=k in ("market",))
+            pg.click("#bottom [data-go=journal]"); pg.wait_for_timeout(500)
+            print("journal:", pg.inner_text("#view")[:260].replace("\n", " | ")); pg.screenshot(path=f"{out}/phone-journal2.png")
+            for sub in ["coach", "log", "review"]:
+                pg.click(f"[data-jt={sub}]"); pg.wait_for_timeout(700); print("journal-" + sub + ":", pg.inner_text("#jv")[:180].replace("\n", " | "))
+                pg.screenshot(path=f"{out}/phone-journal-{sub}.png")
         else:
-            pg.click("#sidenav [data-go=trade]"); pg.click("#check"); pg.wait_for_timeout(1200)
-            pg.click("#tm"); pg.wait_for_selector("#go4", timeout=30000); pg.wait_for_timeout(300)
-            pg.screenshot(path=f"{out}/desktop-trade.png", full_page=True)
+            pg.click("#sidenav [data-go=scalp]"); pg.wait_for_timeout(2500)
+            pg.screenshot(path=f"{out}/desktop-scalp.png")
+            pg.click("#sidenav [data-go=options]"); pg.wait_for_timeout(2500)
+            pg.screenshot(path=f"{out}/desktop-options.png")
     b.close()
 print("ERRORS:", errors)

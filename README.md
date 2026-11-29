@@ -1,6 +1,18 @@
 # SRK Day Trader
 
-**NSE intraday trading desk for Android and Windows 11** — by Dr. M. Rajkumar, ShazVerse Technologies.
+**One Indian-market trading app for Android and Windows 11** — by Dr. M. Rajkumar, ShazVerse Technologies.
+
+Version 1.1 merges three SRK projects into SRK Day Trader:
+
+| Section | From | What it does |
+| --- | --- | --- |
+| Day trade | day-trader-skill (India rebuild) | Scanner, news, entry timer, exit plan, Time Machine, sizing, risk check, order ticket, alerts, earnings, bulk & block deals |
+| Scalp desk + Market Read | ScalpDesk | Nifty / Bank Nifty / Fin Nifty / Midcap Nifty option chain with greeks, sizer, regime, circuit breaker, pre-trade gate, breadth, breakout plans, rule-based (and optional Claude) market read, coach — paper trades on real prices |
+| Options, Markets & flows, Screener & sectors, Size & charges | SRK Trading | Option-chain analysis, strategy builder, expiry calendar, market regime with FII/DII, sector rotation, screener, technicals, position sizer, F&O charges, pre-trade checklist, risk guard |
+
+Live data: log in with **Angel One SmartAPI** or **HDFC Securities** (Rules & Settings → Broker login). Without a broker, free delayed data (Yahoo, NSE website) is used. **One journal and one daily loss limit** cover all three sections.
+
+The Android app uses SRK Trading's native WebView shell (bridge `SRKNative`); Windows uses Electron with the same bridge (`www/js/native.js`).
 
 Rebuilt for the Indian market from the open-source [Day Trader skill pack](https://github.com/jakeschincariol/day-trader-skill) (MIT). Same eleven tools, now for NSE stocks, IST market hours, NSE holidays, ₹ sizing and Indian intraday charges.
 
@@ -41,9 +53,8 @@ Free and keyless: Yahoo Finance (`.NS` symbols; prices may be a few minutes dela
 
 ```bash
 npm install
-npm test                      # engine tests
-npx cap add android && npx cap sync android && node scripts/android.js && node scripts/signing.js
-cd android && ./gradlew assembleDebug
+npm test                      # day-trade, scalp and SRK Trading engine tests
+cp -r www android/app/src/main/assets/www && cd android && gradle assembleRelease
 npm run dist:win              # on Windows: installer in dist/
 ```
 

@@ -80,3 +80,10 @@ th{color:var(--muted);font-weight:600}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:30;display:grid;place-items:center;padding:16px}
 .modal .sheet{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;width:min(460px,100%)}
 details summary{cursor:pointer;margin-top:8px}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:4px 0 8px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:8px 14px;font-size:15px;font-weight:700}
+.chip.on{color:var(--accent);border-color:var(--accent);background:#2a220a}
+table.chain{font-size:15px}table.chain td{padding:7px 6px;vertical-align:top}table.chain td.pick{font-weight:800;cursor:pointer;border-radius:8px}
+table.chain td.itm{background:#141c27}table.chain td.sel{outline:2px solid var(--accent);background:#2a220a}table.chain tr.atmrow td{border-top:2px solid var(--accent)}
+.seg2{display:flex;gap:8px;overflow-x:auto;margin:0 0 12px}.seg2 button{flex:none;background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:8px 14px;font-size:15px;font-weight:700}
+.seg2 button.on{background:var(--accent);color:#111;border-color:var(--accent)}

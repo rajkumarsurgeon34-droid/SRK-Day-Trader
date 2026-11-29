@@ -1,0 +1,35 @@
+{
+  "name": "srk-daytrader",
+  "productName": "SRK Day Trader",
+  "version": "1.0.0",
+  "description": "SRK Day Trader — NSE intraday scanner, entry timer, exit planner, Time Machine, risk and sizing. By ShazVerse Technologies.",
+  "author": "Dr. M. Rajkumar <contact@shazverse.com>",
+  "license": "MIT",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "test": "node tests/core.test.js",
+    "desktop": "electron .",
+    "dist:win": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.0.0",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.shazverse.srkdaytrader",
+    "productName": "SRK Day Trader",
+    "directories": { "output": "dist" },
+    "files": ["electron/**", "www/**", "package.json"],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.png", "artifactName": "SRK-DayTrader-Setup.${ext}" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "SRK Day Trader" }
+  }
+}

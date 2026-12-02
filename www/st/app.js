@@ -1,5 +1,5 @@
 // SRK Trading screens — merged into SRK Day Trader as the Markets, Options, Tools and Journal sections.
-import { CONFIG, holidayCoverageWarning, inr, isTradingDay, iso, lotSize, nowISTTime, num, roundTripCharges, breakevenMove, todayIST, upcomingExpiries } from './core.js';
+import { addDays, CONFIG, holidayCoverageWarning, inr, isTradingDay, iso, lotSize, nowISTTime, num, roundTripCharges, breakevenMove, todayIST, upcomingExpiries } from './core.js';
 import * as S from './skills.js';
 import * as D from './data.js';
 import { store } from './store.js';
@@ -88,11 +88,12 @@ async function Home(el) {
       return { ...c, rows };
     };
     const N = patch(n, live?.NIFTY), B = patch(b, live?.BANKNIFTY), V = patch(v, live?.INDIAVIX);
-    await autoFiiDii();
+    await Promise.all([autoFiiDii(), autoPositioning()]);
     const flows = store.get('flows', []);
+    const P = S.analyzePositioning(store.get('poi', []));
     const global = await D.globalCues().catch(() => ({}));
     const st = settings();
-    const R = S.marketRegime({ nifty: N.rows, banknifty: B?.rows, vix: V?.rows, flows, global, breadth: st.breadth });
+    const R = S.marketRegime({ nifty: N.rows, banknifty: B?.rows, vix: V?.rows, flows, global, breadth: st.breadth, positioning: P });
     store.set('lastRegime', { posture: R.posture, score: R.score, day: iso(todayIST()) });
     const g = guardNow(); const F = S.analyzeFlows(flows);
     const exps = ['NIFTY', 'SENSEX', 'BANKNIFTY'].map((s) => upcomingExpiries(s, todayIST(), 1)[0]).filter(Boolean);
@@ -121,6 +122,7 @@ async function Home(el) {
           <div style="margin-top:6px"><b>${esc(F.reading)}</b></div><div class="small mut">Last: ${esc(F.last.date)} FII ${num(F.last.fii, 0)} / DII ${num(F.last.dii, 0)}</div>` : '<div class="small mut">No flow data yet.</div>'}
         <div class="row" style="margin-top:8px"><input id="fDate" type="date" value="${iso(todayIST())}"><input id="fFii" type="number" placeholder="FII net" inputmode="decimal"><input id="fDii" type="number" placeholder="DII net" inputmode="decimal"></div>
         <button class="btn sec" id="addFlow">Save FII/DII</button></div>
+      ${positioningCard(P)}
       <div class="card small"><h3>Global cues</h3>${Object.keys(global).length ? Object.entries(global).map(([k, x]) => `<span style="margin-right:10px">${k.toUpperCase()} <b class="${cls(k === 'brent' || k === 'usdinr' || k === 'dxy' ? -x : x)}">${sgn(x)}%</b></span>`).join('') : '<span class="mut">Unavailable</span>'}
         <label>GIFT Nifty vs Nifty close (%) — optional, from your broker app</label><div class="row"><input id="gift" type="number" step="0.01" inputmode="decimal" value="${esc(st.giftNiftyPct ?? '')}"><button class="btn sm sec" id="saveGift">Save</button></div></div>
       ${disclaimer}`;
@@ -128,6 +130,11 @@ async function Home(el) {
     $('#addFlow').onclick = () => {
       const fii = nval('fFii'), dii = nval('fDii'); if (fii === null || dii === null) return toast('Enter both FII and DII net values');
       saveFlow({ date: val('fDate'), fii, dii }); toast('Saved'); Home(el);
+    };
+    $('#addPoi').onclick = () => {
+      const L = nval('pLong'), Sh = nval('pShort'); if (L === null || Sh === null || L + Sh <= 0) return toast('Enter FII index futures long and short contracts');
+      const z = { futIdxLong: 0, futIdxShort: 0, futStkLong: 0, futStkShort: 0, idxCallLong: 0, idxPutLong: 0, idxCallShort: 0, idxPutShort: 0 };
+      savePoi({ date: val('pDate'), manual: true, fii: { ...z, futIdxLong: L, futIdxShort: Sh } }); toast('Saved'); Home(el);
     };
     $('#saveGift').onclick = () => { saveSettings({ giftNiftyPct: val('gift') === '' ? null : +val('gift') }); D.clearCache(); toast('Saved'); Home(el); };
   } catch (e) { el.innerHTML = errBox(e) + `<button class="btn" id="retry">Retry</button>`; $('#retry').onclick = () => Home(el); }
@@ -140,6 +147,45 @@ async function autoFiiDii() {
   const k = 'fiiAuto:' + iso(todayIST()) + ':' + (new Date().getUTCHours() >= 12 ? 'pm' : 'am');
   if (store.get(k)) return; store.set(k, 1);
   try { const r = await D.nseFiiDii(); saveFlow(r); } catch { /* manual entry still works */ }
+}
+
+// ─── FII positioning in F&O (NSE participant-wise open interest) ───────────
+function savePoi(row) {
+  const rows = store.get('poi', []).filter((r) => r.date !== row.date); rows.push(row); rows.sort((a, b) => a.date.localeCompare(b.date));
+  store.set('poi', rows.slice(-90));
+}
+async function autoPositioning() {
+  const k = 'poiAuto:' + iso(todayIST()) + ':' + (nowISTTime() >= '18:30' ? 'eve' : 'day');
+  if (store.get(k)) return; store.set(k, 1);
+  const have = new Set(store.get('poi', []).filter((r) => !r.manual).map((r) => r.date));
+  const days = []; let d = todayIST();
+  if (nowISTTime() < '18:30') d = addDays(d, -1);   // today's file comes out in the evening
+  for (let i = 0; days.length < 10 && i < 25; i++, d = addDays(d, -1)) if (isTradingDay(d)) days.push(d);
+  const need = days.filter((x) => !have.has(iso(x)));
+  for (const day of need) {
+    try { savePoi(await D.nseParticipantOI(day)); } catch (e) { if (day === need[0] && /HTTP|NSE|Timed|timed|network/i.test(e.message)) break; }
+  }
+}
+function positioningCard(P) {
+  const n0 = (x) => (x == null ? '—' : (x > 0 ? '+' : '') + Math.round(x).toLocaleString('en-IN'));
+  const pc = (x) => (x == null ? '—' : x.toFixed(0) + '%');
+  const bars = P ? P.series.map((r) => `<div class="between small"><span class="mut">${esc(r.date.slice(5))}</span>
+      <span style="flex:1;margin:0 8px;height:10px;background:#4a1515;border-radius:5px;overflow:hidden"><i style="display:block;height:100%;width:${r.longPct.toFixed(1)}%;background:var(--g)"></i></span>
+      <span>${r.longPct.toFixed(0)}% L</span></div>`).join('') : '';
+  return `<div class="card"><div class="between"><h3>FII positioning <small>F&amp;O · index futures</small></h3>${P ? `<span class="pill ${pillFor(P.tone)}">${esc(P.band)}</span>` : ''}</div>
+    ${P ? `<div class="grid3">
+        <div class="tile"><div class="k">LONG / SHORT</div><div class="v">${pc(P.longPct)} / ${pc(P.shortPct)}</div></div>
+        <div class="tile"><div class="k">NET CONTRACTS</div><div class="v ${cls(P.net)}">${n0(P.net)}</div></div>
+        <div class="tile"><div class="k">CHANGE 1d / 5d</div><div class="v small"><b class="${cls(P.chg1)}">${n0(P.chg1)}</b> / <b class="${cls(P.chg5)}">${n0(P.chg5)}</b></div></div></div>
+      <div class="small" style="margin-top:8px">Long ${P.long.toLocaleString('en-IN')} · Short ${P.short.toLocaleString('en-IN')} · as on <b>${esc(P.date)}</b></div>
+      <div class="small" style="margin-top:4px">${esc(P.opt)} <span class="mut">(calls net ${n0(P.callNet)}, puts net ${n0(P.putNet)})</span></div>
+      <div class="small mut" style="margin-top:4px">Index futures long % — Client ${pc(P.clientLongPct)} · DII ${pc(P.diiLongPct)} · Pro ${pc(P.proLongPct)}${P.stockFutLongPct != null ? ` · FII stock futures ${pc(P.stockFutLongPct)}` : ''}</div>
+      <ul class="notes small">${P.notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <div style="margin-top:8px">${bars}</div>`
+    : '<div class="small mut">No data yet. The app loads NSE\'s participant-wise open interest file automatically (published after about 6:30 pm). If NSE blocks it, enter the numbers below.</div>'}
+    <div class="row" style="margin-top:8px"><input id="pDate" type="date" value="${iso(todayIST())}"><input id="pLong" type="number" placeholder="FII idx fut long" inputmode="numeric"><input id="pShort" type="number" placeholder="FII idx fut short" inputmode="numeric"></div>
+    <button class="btn sec" id="addPoi">Save FII positioning</button>
+    <div class="small mut" style="margin-top:6px">Source: NSE → All Reports → Derivatives → Participant wise Open Interest.</div></div>`;
 }
 
 // ═══ OPTION CHAIN ═══════════════════════════════════════════════════════════

@@ -76,3 +76,27 @@ test('HDFC feed decoder reads index and option packets', async () => {
   assert.equal(p[1].mbp.oi, 8765400); close(p[1].mbp.ltp, 112.35, 1e-9, 'opt ltp'); assert.equal(p[1].mbp.volume, 1234567);
   assert.equal(pb.PACKET_EXCHANGE[p[1].packetType], 'NFO');
 });
+test('participant-wise OI parser and FII positioning', () => {
+  // laid out like NSE's fao_participant_oi_DDMMYYYY.csv (quoted title, tab in two headers); numbers are a test fixture
+  const csv = [
+    '"Participant wise Open Interest (no. of contracts) in Equity Derivatives as on Nov 26, 2026",,,,,,,,,,,,,,',
+    'Client Type,Future Index Long,Future Index Short,Future Stock Long,Future Stock Short\t,Option Index Call Long,Option Index Put Long,Option Index Call Short,Option Index Put Short,Option Stock Call Long,Option Stock Put Long,Option Stock Call Short,Option Stock Put Short,Total Long Contracts\t,Total Short Contracts',
+    'Client,200000,40000,2500000,300000,4000000,3500000,3800000,3900000,900000,400000,700000,350000,11500000,9090000',
+    'DII,80000,10000,150000,2900000,100,0,0,0,0,0,0,0,230100,2910000',
+    'FII,37660,126129,1400000,1300000,600000,700000,650000,500000,200000,100000,150000,90000,3037660,2816129',
+    'Pro,50000,90000,600000,150000,2000000,1900000,2150000,2200000,400000,300000,450000,360000,5250000,5400000',
+    'TOTAL,367660,266129,4650000,4650000,6600100,6100000,6600000,6600000,1500000,800000,1300000,800000,20017760,20216129',
+  ].join('\r\n');
+  const p = S.parseParticipantOI(csv);
+  assert.equal(p.date, '2026-11-26');
+  assert.equal(p.fii.futIdxLong, 37660); assert.equal(p.fii.futIdxShort, 126129);
+  assert.equal(p.fii.futStkShort, 1300000); assert.equal(p.fii.totalLong, 3037660); assert.equal(p.client.futIdxLong, 200000);
+  const older = { date: '2026-11-25', fii: { ...p.fii, futIdxLong: 35000, futIdxShort: 130000 }, client: p.client };
+  const a = S.analyzePositioning([p, older]);
+  close(a.longPct, 23.0, 0.05, 'long%'); assert.equal(a.net, -88469); assert.equal(a.chg1, -88469 - (35000 - 130000));
+  assert.equal(a.band, 'Heavily short'); assert.equal(a.tone, 'bearish');
+  assert.ok(a.opt.includes('writing calls + buying puts'));
+  assert.equal(a.callNet, -50000); assert.equal(a.putNet, 200000);
+  assert.equal(a.series.length, 2); assert.equal(a.series[0].date, '2026-11-25');
+  assert.throws(() => S.parseParticipantOI('<html>blocked</html>'));
+});

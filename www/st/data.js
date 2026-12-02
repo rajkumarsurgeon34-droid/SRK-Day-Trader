@@ -4,6 +4,7 @@
 import { addDays, CONFIG, iso, todayIST } from './core.js';
 import { store } from './store.js';
 import { b64ToBytes, decodeFrame, PACKET_EXCHANGE } from './pb.js';
+import { parseParticipantOI } from './skills.js';
 
 // ─── HTTP via the native bridge (no CORS limits); falls back to fetch in a browser ──
 let seq = 0;
@@ -388,6 +389,23 @@ export async function nseFiiDii() {
   }
   if (row.fii === null || row.dii === null || !row.date) throw new Error('Unexpected FII/DII format');
   return row;
+}
+
+// Participant-wise open interest (FII / DII / Pro / Client), published by NSE each evening.
+export async function nseParticipantOI(dateObj) {
+  const [y, m, d] = iso(dateObj).split('-');
+  const file = `fao_participant_oi_${d}${m}${y}.csv`;
+  const hosts = ['https://nsearchives.nseindia.com/content/nsccl/', 'https://archives.nseindia.com/content/nsccl/'];
+  let lastErr = null;
+  for (const h of hosts) {
+    try {
+      const r = await http('GET', h + file, { headers: { ...NSE_H, Accept: 'text/csv,text/plain,*/*', Referer: 'https://www.nseindia.com/' }, timeout: 20000 });
+      if (r.status === 404) { lastErr = new Error('Not published yet'); continue; }
+      if (r.status >= 400 || /<html/i.test(r.text.slice(0, 300))) { lastErr = new Error(`NSE returned ${r.status}`); continue; }
+      return parseParticipantOI(r.text, iso(dateObj));
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Participant OI unavailable');
 }
 
 // ═══ Unified API used by the screens ════════════════════════════════════════

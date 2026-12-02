@@ -23,7 +23,7 @@ function trendScore(rows, name) {
   };
 }
 
-export function marketRegime({ nifty, banknifty, vix, flows, breadth, global }) {
+export function marketRegime({ nifty, banknifty, vix, flows, breadth, global, positioning = null }) {
   if (!nifty || nifty.length < 60) throw new Error('Need at least 60 days of NIFTY data');
   const comps = {}, weights = {}, notes = [], out = {};
   const n = trendScore(nifty, 'NIFTY');
@@ -54,6 +54,9 @@ export function marketRegime({ nifty, banknifty, vix, flows, breadth, global }) 
     comps.flows = Math.max(Math.min(s, 1), 0); weights.flows = 0.15;
     notes.push(`FII 5-day ₹${Math.round(fii5).toLocaleString('en-IN')} cr, DII ₹${Math.round(dii5).toLocaleString('en-IN')} cr`);
     out.flows = { fii5, dii5 };
+  }
+  if (positioning?.longPct != null) {   // shown as context only — not part of the score
+    notes.push(`FII index futures ${positioning.longPct.toFixed(0)}% long / ${positioning.shortPct.toFixed(0)}% short (${positioning.band.toLowerCase()}, ${positioning.date})`);
   }
   if (breadth?.adv && breadth?.dec) {
     const ad = breadth.adv / breadth.dec;
@@ -104,6 +107,81 @@ export function analyzeFlows(rows) {
   else reading = 'Both selling — risk-off';
   return { last: rows.at(-1), fii: { d5: f5, d10: sum(f, 10), d20: sum(f, 20) }, dii: { d5, d10: sum(d, 10), d20: sum(d, 20) },
     fiiStreak: flowStreak(f), diiStreak: flowStreak(d), reading };
+}
+
+// ═══ Participant-wise open interest (NSE F&O, daily) ═══════════════════════
+// NSE file fao_participant_oi_DDMMYYYY.csv: one row each for Client, DII, FII, Pro, TOTAL.
+const POI_COLS = {
+  futidxlong: 'futIdxLong', futidxshort: 'futIdxShort', futstklong: 'futStkLong', futstkshort: 'futStkShort',
+  optidxcalllong: 'idxCallLong', optidxputlong: 'idxPutLong', optidxcallshort: 'idxCallShort', optidxputshort: 'idxPutShort',
+  optstkcalllong: 'stkCallLong', optstkputlong: 'stkPutLong', optstkcallshort: 'stkCallShort', optstkputshort: 'stkPutShort',
+  totallongcontracts: 'totalLong', totalshortcontracts: 'totalShort',
+};
+const POI_MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function csvCells(line) {
+  const out = []; let cur = '', q = false;
+  for (const ch of line) {
+    if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur); return out.map((c) => c.trim());
+}
+export function parseParticipantOI(text, dateISO = null) {
+  const lines = String(text || '').split(/\r?\n/).filter((l) => l.trim());
+  let date = dateISO;
+  const m = /as on\s+([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+(\d{4})/i.exec(lines[0] || '');
+  if (m && POI_MON[m[1].toLowerCase()]) date = `${m[3]}-${String(POI_MON[m[1].toLowerCase()]).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  const hi = lines.findIndex((l) => /client\s*type/i.test(l));
+  if (hi < 0) throw new Error('Not a participant OI file');
+  const keys = csvCells(lines[hi]).map((h) => {
+    const k = h.toLowerCase().replace(/[^a-z]/g, '').replace('future', 'fut').replace('option', 'opt').replace('index', 'idx').replace('stock', 'stk');
+    return POI_COLS[k] || null;
+  });
+  const out = { date };
+  for (const line of lines.slice(hi + 1)) {
+    const c = csvCells(line); const who = c[0].toLowerCase().replace(/[^a-z]/g, '');
+    const name = { client: 'client', dii: 'dii', fii: 'fii', pro: 'pro', total: 'total' }[who];
+    if (!name) continue;
+    const row = {};
+    keys.forEach((k, i) => { if (k) row[k] = Number(String(c[i] || '').replace(/,/g, '')) || 0; });
+    out[name] = row;
+  }
+  if (!out.fii || !out.client || !(out.fii.futIdxLong + out.fii.futIdxShort)) throw new Error('Participant OI file has no FII rows');
+  return out;
+}
+const longPct = (r) => (r && r.futIdxLong + r.futIdxShort ? (r.futIdxLong / (r.futIdxLong + r.futIdxShort)) * 100 : null);
+export function analyzePositioning(hist) {
+  const rows = (hist || []).filter((h) => h && h.fii).slice().sort((a, b) => a.date.localeCompare(b.date));
+  if (!rows.length) return null;
+  const last = rows.at(-1), f = last.fii;
+  const net = (h) => h.fii.futIdxLong - h.fii.futIdxShort;
+  const lp = longPct(f), nNow = net(last);
+  const prev = rows.length > 1 ? rows.at(-2) : null, back5 = rows.length > 5 ? rows.at(-6) : rows[0];
+  const chg1 = prev ? nNow - net(prev) : null, chg5 = rows.length > 1 ? nNow - net(back5) : null;
+  let band, tone;
+  if (lp <= 15) [band, tone] = ['Extreme short', 'bearish'];
+  else if (lp < 30) [band, tone] = ['Heavily short', 'bearish'];
+  else if (lp < 45) [band, tone] = ['Net short', 'mildly bearish'];
+  else if (lp <= 55) [band, tone] = ['Balanced', 'neutral'];
+  else if (lp < 70) [band, tone] = ['Net long', 'mildly bullish'];
+  else [band, tone] = ['Strongly long', 'bullish'];
+  const notes = [];
+  if (chg5 !== null && chg5 !== 0) notes.push(chg5 > 0 ? `FIIs cut shorts / added longs: net ${chg5 > 0 ? '+' : ''}${chg5.toLocaleString('en-IN')} contracts over ${Math.min(5, rows.length - 1)} sessions` : `FIIs added shorts: net ${chg5.toLocaleString('en-IN')} contracts over ${Math.min(5, rows.length - 1)} sessions`);
+  if (lp <= 15) notes.push('Very one-sided — short-covering bounces are common from here, but the trend can stay weak.');
+  const callNet = f.idxCallLong - f.idxCallShort, putNet = f.idxPutLong - f.idxPutShort;
+  let opt;
+  if (callNet < 0 && putNet > 0) opt = 'Index options: writing calls + buying puts — bearish / hedged';
+  else if (callNet > 0 && putNet < 0) opt = 'Index options: buying calls + writing puts — bullish';
+  else if (callNet < 0 && putNet < 0) opt = 'Index options: writing both calls and puts — expect a range';
+  else opt = 'Index options: buying both calls and puts — expect a big move';
+  const cl = longPct(last.client);
+  if (cl !== null && lp !== null && Math.abs(cl - lp) >= 30) notes.push(`Retail (clients) ${cl.toFixed(0)}% long vs FII ${lp.toFixed(0)}% — positioned against each other.`);
+  notes.push('FII futures shorts are often hedges for their cash-market holdings, not pure bearish bets.');
+  return {
+    date: last.date, longPct: lp, shortPct: 100 - lp, long: f.futIdxLong, short: f.futIdxShort, net: nNow, chg1, chg5,
+    band, tone, callNet, putNet, opt, clientLongPct: cl, diiLongPct: longPct(last.dii), proLongPct: longPct(last.pro),
+    stockFutLongPct: f.futStkLong + f.futStkShort ? (f.futStkLong / (f.futStkLong + f.futStkShort)) * 100 : null,
+    series: rows.slice(-10).map((h) => ({ date: h.date, longPct: longPct(h.fii), net: net(h) })), notes,
+  };
 }
 
 // ═══ Sector rotation ════════════════════════════════════════════════════════

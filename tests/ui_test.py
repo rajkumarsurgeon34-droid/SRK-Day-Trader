@@ -74,6 +74,17 @@ def handle(route):
         return route.fulfill(status=200, content_type="application/json", body=json.dumps({"records": {"expiryDates": ["01-Dec-2026", "08-Dec-2026"], "underlyingValue": spot, "data": data}}))
     if "nseindia.com/option-chain" in u:
         return route.fulfill(status=200, content_type="text/html", body="<html></html>")
+    if "fao_participant_oi_" in u:
+        m = re.search(r"fao_participant_oi_(\d{2})(\d{2})(\d{4})", u); day = int(m.group(1))
+        fl, fs = 30000 + day * 300, 150000 - day * 900
+        mon = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][int(m.group(2)) - 1]
+        hdr = "Client Type,Future Index Long,Future Index Short,Future Stock Long,Future Stock Short\t,Option Index Call Long,Option Index Put Long,Option Index Call Short,Option Index Put Short,Option Stock Call Long,Option Stock Put Long,Option Stock Call Short,Option Stock Put Short,Total Long Contracts\t,Total Short Contracts"
+        rows = [f'"Participant wise Open Interest (no. of contracts) in Equity Derivatives as on {mon} {m.group(1)}, {m.group(3)}",,,,,,,,,,,,,,', hdr,
+                "Client,200000,40000,2500000,300000,4000000,3500000,3800000,3900000,900000,400000,700000,350000,1,1",
+                "DII,80000,10000,150000,2900000,100,0,0,0,0,0,0,0,1,1",
+                f"FII,{fl},{fs},1400000,1300000,600000,700000,650000,500000,200000,100000,150000,90000,1,1",
+                "Pro,50000,90000,600000,150000,2000000,1900000,2150000,2200000,400000,300000,450000,360000,1,1"]
+        return route.fulfill(status=200, content_type="text/csv", body="\r\n".join(rows))
     if "nseindia" in u:
         return route.fulfill(status=200, content_type="text/csv", body='Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price,Remarks\n27-NOV-2026,ABC,ABC Ltd,GOLDMAN SACHS FUND,BUY,"5,00,000",412.5,-\n27-NOV-2026,XYZ,XYZ Ltd,SOME HUF,SELL,120000,88.1,-\n')
     return route.continue_()
@@ -127,7 +138,7 @@ with sync_playwright() as pw:
                 if k == "earnings": pg.click("#eg"); pg.wait_for_timeout(800)
                 if k == "deals": pg.click("#dg"); pg.wait_for_timeout(800)
                 print(k + ":", pg.inner_text("#view")[:160].replace("\n", " | "))
-                pg.screenshot(path=f"{out}/phone-{k}.png", full_page=k in ("market",))
+                pg.screenshot(path=f"{out}/phone-{k}.png", full_page=k in ("market", "markets"))
             pg.click("#bottom [data-go=journal]"); pg.wait_for_timeout(500)
             print("journal:", pg.inner_text("#view")[:260].replace("\n", " | ")); pg.screenshot(path=f"{out}/phone-journal2.png")
             for sub in ["coach", "log", "review"]:

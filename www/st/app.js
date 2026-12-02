@@ -355,6 +355,8 @@ async function Advisor(el) {
             <div class="tile"><div class="k">Max profit</div><div class="v up">${fmtMax(x.maxProfit)}</div></div><div class="tile"><div class="k">Max loss</div><div class="v dn">${fmtMax(x.maxLoss)}</div></div></div>
           <div class="small" style="margin-top:6px">Breakeven: <b>${x.breakevens.join(' / ') || '—'}</b></div>
           <div class="small" style="margin-top:4px"><b>Exit plan:</b> ${esc(x.plan.text)}</div>
+          <div class="small" style="margin-top:4px"><b>Hedge:</b> ${x.hedges.length ? x.hedges.map((h) => `${esc(h.title)} <span class="mut">(${h.cost >= 0 ? 'cost' : 'credit'} ${inr(Math.abs(h.cost))}; worst case ${inr(h.worstBefore)} → ${inr(h.worstAfter)})</span>`).join('<br>')
+            : Number.isFinite(x.maxLoss) ? 'Built-in — the bought legs already cap the loss.' : 'Use a strict stop.'}</div>
           <button class="btn sec" data-track="${i}" style="margin-top:8px">Track this trade</button></div>`).join('');
       $$('[data-track]').forEach((b) => (b.onclick = () => {
         const x = list[+b.dataset.track];
@@ -427,10 +429,19 @@ async function showPosition(p) {
         <div class="small" style="margin-top:4px">${a.cash >= 0 ? 'You receive' : 'You pay'} <b>${inr(Math.abs(a.cash))}</b> now.</div>
         ${a.newLegs.length ? `<div class="small" style="margin-top:2px">After: max loss <b class="dn">${fmtMax(a.after.maxLoss)}</b> (was ${fmtMax(m.maxLoss)}) · max profit <b class="up">${fmtMax(a.after.maxProfit)}</b> · breakeven ${a.after.breakevens.join(' / ') || '—'}${a.after.pop != null ? ` · chance of profit ${num(a.after.pop, 0)}%` : ''}</div>` : `<div class="small" style="margin-top:2px">Result: ${m.pnl >= 0 ? 'profit' : 'loss'} of <b class="${cls(m.pnl)}">${inr(m.pnl)}</b> booked.</div>`}
         <button class="btn sm sec" data-apply="${i}" style="margin-top:6px">I did this — update the position</button></details>`).join('')}
+      <h3 style="margin-top:12px">Hedging</h3>
+      ${m.hedges.length ? m.hedges.map((h, i) => `<details class="tile" style="margin-top:6px"><summary><b>${esc(h.title)}</b> <span class="small mut">${h.cost >= 0 ? 'cost' : 'credit'} ${inr(Math.abs(h.cost))}</span></summary>
+        <div class="small" style="margin-top:4px">${esc(h.why)}</div>
+        <ol class="small" style="margin:6px 0 0;padding-left:18px">${h.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+        <div class="small" style="margin-top:4px">Worst case if the index moves up to ±${h.move} pts: <b class="dn">${inr(h.worstBefore)}</b> → <b class="${cls(h.worstAfter)}">${inr(h.worstAfter)}</b></div>
+        <div class="small">Max loss ${fmtMax(h.maxLossBefore)} → <b>${fmtMax(h.after.maxLoss)}</b> · direction (delta) ${num(h.deltaBefore, 0)} → ${num(h.deltaAfter, 0)}</div>
+        <button class="btn sm sec" data-hedge="${i}" style="margin-top:6px">I added this hedge — update the position</button></details>`).join('')
+        : `<div class="small mut">${Number.isFinite(m.maxLoss) ? 'Already hedged — your loss is capped by the options you bought. Use the adjustments above if the market keeps moving.' : 'No useful hedge right now.'}</div>`}
+      <details class="small" style="margin-top:6px"><summary class="mut">Hedging rules of thumb</summary><ul class="notes">${AD.HEDGE_TIPS.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></details>
       <div class="row" style="margin-top:10px"><button class="btn sm sec" data-chk>↻ Check now</button><button class="btn sm sec" data-al>${p.alerts === false ? 'Alerts off' : 'Alerts on'}</button><button class="btn sm sec" data-close>Close position</button></div>
       <div class="small mut" style="margin-top:4px">${esc(source)} · checked ${nowISTTime()}</div>`;
-    $$('[data-apply]', box).forEach((b) => (b.onclick = () => {
-      const a = m.adjustments[+b.dataset.apply], list = positions(), q = list.find((x) => x.id === p.id); if (!q) return;
+    $$('[data-apply],[data-hedge]', box).forEach((b) => (b.onclick = () => {
+      const a = b.dataset.hedge != null ? m.hedges[+b.dataset.hedge] : m.adjustments[+b.dataset.apply], list = positions(), q = list.find((x) => x.id === p.id); if (!q) return;
       q.log = (q.log || []).concat({ at: iso(todayIST()) + ' ' + nowISTTime(), title: a.title, steps: a.steps });
       q.legs = a.newLegs; q.realised = a.newRealised; q.status = 'OK';
       if (!q.legs.length) { q.closed = true; q.finalPnl = Math.round(a.newRealised); }

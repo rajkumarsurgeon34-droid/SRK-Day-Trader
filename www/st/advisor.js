@@ -122,7 +122,9 @@ export function suggestStrategies({ view = 'neutral', spot, step = 50, days = 7,
     const R = analyzeStrategy(legs, spot, Math.max(days, 0), iv, lot, lots);
     const plan = exitPlan(name, R);
     const pop = probProfit(R, spot, iv, days);
-    return { name, label: PRESETS[name].label, rank, best: rank === 0, view, ivLevel: lvl, strikes: legs.map((L) => L.strike), legs,
+    let hedges = [];
+    try { hedges = hedgeIdeas({ preset: name, legs, lot, lots, entrySpot: spot, realised: 0 }, { ...ctx, step }, { stage: 'entry' }).filter((h) => h.tag !== 'collar'); } catch { /* none */ }
+    return { name, label: PRESETS[name].label, rank, best: rank === 0, hedges, view, ivLevel: lvl, strikes: legs.map((L) => L.strike), legs,
       netType: R.netType, netTotal: R.netTotal, maxProfit: R.maxProfit, maxLoss: R.maxLoss, breakevens: R.breakevens, rr: R.rr,
       greeks: R.greeks, pop, plan, why: WHY[name], expectedMove: em, R };
   });
@@ -174,6 +176,7 @@ export function monitorPosition(pos, ctx) {
   if (!reasons.length) reasons.push('Position is within its plan.');
   const res = { status, pnl, legs, threat, reasons, spot: ctx.spot, breakevens: st.breakevens, maxProfit: st.maxProfit, maxLoss: st.maxLoss, greeks: st.greeks, qty };
   res.adjustments = adjustments(pos, ctx, res);
+  res.hedges = hedgeIdeas(pos, ctx, { status });
   return res;
 }
 
@@ -282,3 +285,93 @@ export function adjustments(pos, ctx, mon) {
   add('Exit completely', 'Respect the stop. A small loss now protects your capital for the next setup.', all, 'exit');
   return out;
 }
+
+// ═══ 4. Hedging techniques ══════════════════════════════════════════════════
+// Hedges add protection without closing your trade. Every idea is re-priced at today's premiums.
+// A "synthetic future" (buy ATM CE + sell ATM PE, or the reverse) behaves like 1 lot of index futures per lot held.
+export function hedgeIdeas(pos, ctx, { stage = 'open', status = 'OK' } = {}) {
+  const step = ctx.step || 50, spot = ctx.spot, em = expectedMove(spot, ctx.iv, Math.max(ctx.days, 1));
+  const qty = pos.lot * pos.lots, atm = roundTo(spot, step), width = Math.max(step, roundTo(em * 0.5, step));
+  const P = pos.preset, dir = DIRECTION[P] || 'neutral', out = [];
+  const st = structure(pos.legs, pos.realised || 0, ctx, pos.lot, pos.lots);
+  const d = st.greeks.delta / qty;   // delta per unit: +1 = like being long futures
+  const moves = [-3 * em, -2 * em, -em, em, 2 * em, 3 * em];   // ±3 expected moves ≈ a gap day
+  const worst = (f) => Math.min(...moves.map((m) => f(spot + m)));
+  const add = (title, why, actions, tag) => {
+    try {
+      const r = evalAdj(pos, ctx, title, why, actions, 'hedge');
+      const after = structure(r.newLegs, r.newRealised, ctx, pos.lot, pos.lots);
+      const wb = worst(st.payoff), wa = worst(after.payoff);
+      if (wa <= wb + 1) return;   // does not protect in any realistic move → not a hedge
+      out.push({ ...r, tag, cost: -r.cash, deltaBefore: st.greeks.delta, deltaAfter: after.greeks.delta, maxLossBefore: st.maxLoss,
+        move: Math.round(3 * em), worstBefore: wb, worstAfter: wa });
+    } catch { /* skip */ }
+  };
+  const pnlNow = positionPnl(pos, ctx).pnl, inProfit = pnlNow > 0;
+  // 1) Wing hedge: every naked sold option gets a bought option further out → loss becomes capped.
+  const wingFor = (kind) => {
+    const sells = pos.legs.filter((L) => L.side === 'sell' && L.kind === kind), buys = pos.legs.filter((L) => L.side === 'buy' && L.kind === kind);
+    const naked = sells.length - buys.length; if (naked <= 0) return [];
+    const edge = kind === 'CE' ? Math.max(...sells.map((L) => L.strike)) : Math.min(...sells.map((L) => L.strike));
+    const k = kind === 'CE' ? Math.max(edge, atm) + width : Math.min(edge, atm) - width;
+    return Array.from({ length: naked }, () => ({ op: 'open', side: 'buy', kind, strike: k }));
+  };
+  const wCE = wingFor('CE'), wPE = wingFor('PE');
+  if (wCE.length && wPE.length) add(`Wing hedge both sides: buy the ${wPE[0].strike} PE + ${wCE[0].strike} CE`, 'Turns unlimited risk into a fixed maximum loss on both sides (strangle → iron condor, straddle → iron fly). The safest single change for a naked short.', [...wPE, ...wCE], 'cap-loss');
+  const tested = spot >= pos.entrySpot ? 'CE' : 'PE';
+  for (const kind of (wCE.length && wPE.length ? (stage === 'entry' ? [] : [tested]) : ['CE', 'PE'])) {
+    const sells = pos.legs.filter((L) => L.side === 'sell' && L.kind === kind), buys = pos.legs.filter((L) => L.side === 'buy' && L.kind === kind);
+    const naked = sells.length - buys.length;
+    if (naked > 0) {
+      const edge = kind === 'CE' ? Math.max(...sells.map((L) => L.strike)) : Math.min(...sells.map((L) => L.strike));
+      const k = kind === 'CE' ? Math.max(edge, atm) + width : Math.min(edge, atm) - width;
+      add(`Wing hedge: buy the ${k} ${kind}`, `Your sold ${kind === 'CE' ? 'call' : 'put'} has UNLIMITED risk. Buying a further-out ${kind} caps the worst case (a short strangle becomes an iron condor, a short straddle an iron fly). Costs a small part of the premium.`,
+        Array.from({ length: naked }, () => ({ op: 'open', side: 'buy', kind, strike: k })), 'cap-loss');
+    }
+  }
+  // 2) Tail / crash hedge: cheap far-out option on the side that hurts most.
+  const loseDown = st.payoff(spot - 1.5 * em) < st.payoff(spot) && st.payoff(spot - 1.5 * em) < 0;
+  const loseUp = st.payoff(spot + 1.5 * em) < st.payoff(spot) && st.payoff(spot + 1.5 * em) < 0;
+  if (loseDown) {
+    const k = roundTo(spot - 1.5 * em, step);
+    if (!pos.legs.some((L) => L.side === 'buy' && L.kind === 'PE' && L.strike >= k)) add(`Crash hedge: buy the ${k} PE`, 'A cheap far out-of-the-money put that pays only on a sharp fall (gap-down, bad global news). Like insurance: a small fixed cost, big help on a bad day.', [{ op: 'open', side: 'buy', kind: 'PE', strike: k }], 'tail');
+  }
+  if (loseUp) {
+    const k = roundTo(spot + 1.5 * em, step);
+    if (!pos.legs.some((L) => L.side === 'buy' && L.kind === 'CE' && L.strike <= k)) add(`Spike hedge: buy the ${k} CE`, 'A cheap far out-of-the-money call that pays only on a sharp rally or short-covering spike. Protects sold calls / bearish trades against a gap-up.', [{ op: 'open', side: 'buy', kind: 'CE', strike: k }], 'tail');
+  }
+  // 3) Delta hedge: neutralise direction without touching your legs.
+  const directional = dir === 'bullish' || dir === 'bearish';
+  // directional / long-volatility trades: delta-hedge only to protect a profit (for long straddles this is gamma scalping)
+  const wantDelta = stage === 'open' && (directional || dir === 'big move' ? inProfit : true);
+  if (wantDelta && Math.abs(d) >= 0.5) {
+    const longF = d < 0;   // short delta → buy futures
+    add(`${inProfit && (directional || dir === 'big move') ? 'Lock profit with futures' : 'Delta hedge'}: ${longF ? 'buy' : 'sell'} ${pos.lots} lot index futures`, `${inProfit && dir === 'big move' ? 'Gamma scalping: ' : ''}Your position behaves like ${Math.abs(d).toFixed(2)} lot of ${d > 0 ? 'long' : 'short'} futures per lot. ${longF ? 'Buying' : 'Selling'} futures (shown here as a synthetic: ${longF ? 'buy' : 'sell'} ${atm} CE + ${longF ? 'sell' : 'buy'} ${atm} PE) makes it close to direction-neutral while you wait. Remove the hedge if the market turns back.`,
+      longF ? [{ op: 'open', side: 'buy', kind: 'CE', strike: atm }, { op: 'open', side: 'sell', kind: 'PE', strike: atm }] : [{ op: 'open', side: 'sell', kind: 'CE', strike: atm }, { op: 'open', side: 'buy', kind: 'PE', strike: atm }], 'delta');
+  } else if (wantDelta && !directional && dir !== 'big move' && Math.abs(d) >= 0.2) {
+    const kind = d > 0 ? 'PE' : 'CE';
+    add(`Delta hedge: buy the ${atm} ${kind}`, `Your position leans ${d > 0 ? 'bullish' : 'bearish'} (delta ${d.toFixed(2)} per unit). An at-the-money ${kind === 'PE' ? 'put' : 'call'} offsets about half a lot of that direction, with limited cost and no extra risk.`, [{ op: 'open', side: 'buy', kind, strike: atm }], 'delta');
+  }
+  // 4) Defined-risk trades under threat: opposite debit spread on the tested side
+  const single = P === 'long_call' || P === 'long_put' || dir === 'big move';
+  const naked = wCE.length || wPE.length;
+  if (stage === 'open' && status !== 'OK' && !single && !naked) {
+    const upT = spot >= pos.entrySpot, kind = upT ? 'CE' : 'PE', k2 = upT ? atm + 2 * width : atm - 2 * width;
+    add(`Debit-spread hedge: buy ${atm} ${kind}, sell ${k2} ${kind}`, `A cheap ${upT ? 'call' : 'put'} spread on the side that is being tested. It gains if the move continues and offsets part of your loss, while your original trade stays on for a reversal.`,
+      [{ op: 'open', side: 'buy', kind, strike: atm }, { op: 'open', side: 'sell', kind, strike: k2 }], 'debit-spread');
+  }
+  // 5) Direction trades in profit: collar
+  if ((P === 'long_call' || P === 'long_put') && (inProfit || stage === 'entry')) {
+    const ce = P === 'long_call', k = ce ? atm - width : atm + width, kind = ce ? 'PE' : 'CE', hk = ce ? atm + 2 * width : atm - 2 * width;
+    add(`Collar: buy the ${k} ${kind}, sell the ${hk} ${ce ? 'CE' : 'PE'}`, `Protects against a sharp ${ce ? 'fall' : 'rise'} and pays for it by giving up profit beyond ${hk}. Useful before results, RBI policy or over a weekend.`,
+      [{ op: 'open', side: 'buy', kind, strike: k }, { op: 'open', side: 'sell', kind: ce ? 'CE' : 'PE', strike: hk }], 'collar');
+  }
+  return out;
+}
+export const HEDGE_TIPS = [
+  'Hedge before the event (results, RBI, budget, US data, weekend) — not after the gap.',
+  'Buy hedges when IV is low; they are cheapest then. On expiry day far-OTM options are cheap but lose value fast.',
+  'Keep total hedge cost to about 10–25% of the premium you collect, or it eats your edge.',
+  'Futures delta hedges need margin and must be removed when the market turns back; option hedges have a fixed cost and no extra risk.',
+  'Next-week options make longer-lasting hedges than same-day expiry ones (calendar hedge) — use your broker for that.',
+];

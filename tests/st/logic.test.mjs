@@ -139,3 +139,28 @@ test('strategy advisor: suggestions, monitoring and adjustments', async () => {
     }
   }
 });
+test('hedging techniques', async () => {
+  const AD = await import(new URL('advisor.js', W));
+  const c0 = { spot: 26010, days: 6, iv: 13 };
+  const mk = (p, ks) => ({ preset: p, legs: S.presetLegs(p, ks).map((L) => ({ ...L, premium: AD.premiumOf(L.kind, L.strike, c0) })), lot: 65, lots: 1, entrySpot: 26010, realised: 0, plan: { target: 3000, stop: -3000 } });
+  // naked short strangle: the two-sided wing hedge turns unlimited risk into a fixed max loss
+  const ss = mk('short_strangle', [25700, 26300]), ctx = { spot: 26300, days: 5, iv: 13, step: 50 };
+  const m = AD.monitorPosition(ss, ctx);
+  const wing = m.hedges.find((h) => h.title.startsWith('Wing hedge both sides'));
+  assert.ok(wing && m.maxLoss === -Infinity && Number.isFinite(wing.after.maxLoss));
+  assert.ok(m.hedges.some((h) => h.title.startsWith('Spike hedge')));
+  for (const h of m.hedges) {
+    assert.ok(h.worstAfter > h.worstBefore, `${h.title} improves the worst case`);
+    close(AD.positionPnl({ ...ss, legs: h.newLegs, realised: h.newRealised }, ctx).pnl, m.pnl, 0.01, h.title);
+  }
+  // long call in profit: futures lock moves the worst case into profit
+  const lc = AD.monitorPosition(mk('long_call', [26000]), ctx);
+  const lock = lc.hedges.find((h) => h.title.startsWith('Lock profit with futures'));
+  assert.ok(lock && lock.after.maxLoss > 0 && Math.abs(lock.deltaAfter) < Math.abs(lock.deltaBefore));
+  // losing long call: no hedge (its loss is already capped — exit or adjust instead)
+  assert.equal(AD.monitorPosition(mk('long_call', [26000]), { ...ctx, spot: 25750 }).hedges.length, 0);
+  // suggestions carry entry hedges; a short strangle gets wings
+  const sug = AD.suggestStrategies({ view: 'neutral', spot: 26010, step: 50, days: 6, iv: 20, lot: 65 });
+  assert.ok(sug.find((x) => x.name === 'short_strangle').hedges.some((h) => h.title.startsWith('Wing hedge both sides')));
+  assert.equal(sug.find((x) => x.name === 'iron_condor').hedges.length, 0);
+});

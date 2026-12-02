@@ -100,3 +100,42 @@ test('participant-wise OI parser and FII positioning', () => {
   assert.equal(a.series.length, 2); assert.equal(a.series[0].date, '2026-11-25');
   assert.throws(() => S.parseParticipantOI('<html>blocked</html>'));
 });
+test('strategy advisor: suggestions, monitoring and adjustments', async () => {
+  const AD = await import(new URL('advisor.js', W));
+  const bull = AD.suggestStrategies({ view: 'bullish', spot: 26010, step: 50, days: 6, iv: 13, lot: 65 });
+  assert.equal(bull[0].name, 'bull_call_spread');
+  const bps = AD.suggestStrategies({ view: 'mildly bullish', spot: 26010, step: 50, days: 6, iv: 13, lot: 65 })[0];
+  assert.equal(bps.name, 'bull_put_spread'); assert.ok(Math.max(...bps.strikes) < 26010, 'put spread sold below spot');
+  assert.equal(bps.netType, 'credit'); assert.ok(bps.plan.target > 0 && bps.plan.stop < 0);
+  const hi = AD.suggestStrategies({ view: 'neutral', spot: 26010, step: 50, days: 6, iv: 20, lot: 65 });
+  assert.deepEqual(hi.map((x) => x.name), ['iron_condor', 'iron_fly', 'short_strangle']);
+  assert.ok(!AD.suggestStrategies({ view: 'neutral', spot: 26010, step: 50, days: 0, iv: 20, lot: 65 }).some((x) => x.name === 'short_strangle'), 'no naked selling on expiry day');
+  const ic = hi[0]; assert.ok(ic.pop > 50 && ic.pop < 95);
+  const pos = { preset: ic.name, legs: ic.legs, lot: 65, lots: 1, entrySpot: 26010, realised: 0, plan: ic.plan };
+  const calm = AD.monitorPosition(pos, { spot: 26010, days: 4, iv: 20, step: 50 });
+  assert.notEqual(calm.status, 'DANGER');
+  const sc = ic.legs.find((L) => L.side === 'sell' && L.kind === 'CE').strike;
+  const ctx = { spot: sc + 60, days: 4, iv: 20, step: 50 };
+  const hot = AD.monitorPosition(pos, ctx);
+  assert.equal(hot.status, 'DANGER'); assert.equal(hot.threat, 'up');
+  assert.ok(hot.adjustments.some((a) => a.title.startsWith('Roll the put spread up')));
+  assert.ok(hot.adjustments.some((a) => a.title.startsWith('Convert to an iron fly')));
+  assert.equal(hot.adjustments.at(-1).title, 'Exit completely');
+  for (const a of hot.adjustments) {   // closing/opening at today's prices never changes today's P&L
+    const after = AD.positionPnl({ ...pos, legs: a.newLegs, realised: a.newRealised }, ctx).pnl;
+    close(after, hot.pnl, 0.01, a.title);
+  }
+  const fly = hot.adjustments.find((a) => a.title.startsWith('Convert to an iron fly'));
+  assert.ok(fly.after.maxLoss > hot.maxLoss, 'iron-fly conversion reduces the maximum loss');
+  // every preset produces at least one adjustment both ways
+  const { presetLegs } = S;
+  const K = { long_call: [26000], long_put: [26000], bull_call_spread: [26000, 26200], bear_put_spread: [25800, 26000], bull_put_spread: [25700, 25850], bear_call_spread: [26150, 26300],
+    short_strangle: [25700, 26300], short_straddle: [26000], iron_condor: [25500, 25700, 26300, 26500], iron_fly: [25800, 26000, 26200], long_straddle: [26000], long_strangle: [25850, 26150] };
+  for (const [p, ks] of Object.entries(K)) {
+    const legs = presetLegs(p, ks).map((L) => ({ ...L, premium: AD.premiumOf(L.kind, L.strike, { spot: 26010, days: 6, iv: 13 }) }));
+    for (const spot of [25700, 26350]) {
+      const m = AD.monitorPosition({ preset: p, legs, lot: 65, lots: 1, entrySpot: 26010, realised: 0, plan: { target: 3000, stop: -3000 } }, { spot, days: 5, iv: 13, step: 50 });
+      assert.ok(m.adjustments.length >= 1, `${p} @ ${spot}`);
+    }
+  }
+});

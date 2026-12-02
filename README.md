@@ -43,6 +43,12 @@ Every push to `main` builds both and publishes a new release (GitHub Actions, `.
 | Earnings Analyst | Quarterly revenue, profit, margins, EPS, year-on-year |
 | Bulk & Block Deals | NSE's daily big-investor deals, with a "follow these investors" list (India's answer to the Pelosi tracker) |
 
+## Strategy advisor and position watch (Options → Advisor / Positions)
+
+- **Advisor** — pick Nifty / Bank Nifty / Fin Nifty / Midcap Nifty and a view (or *Auto* from the option chain). It suggests 2–3 strategies for that view and the current IV, with strikes placed around support/resistance and the expected move, live premiums, max profit/loss, breakevens, chance of profit and an exit plan (target + stop).
+- **Track this trade** (Advisor or Builder) — after you place the order in your broker app, the app checks the position every minute in market hours and sends an alert when the market moves against it (short strike tested, breakeven crossed, wrong-way move, stop or target hit).
+- **How to adjust** — for all 12 strategies: rolls, conversions (e.g. iron condor → iron fly, long call → bull call spread), hedges, profit locks and exit — each re-priced at today's premiums with the new max loss, max profit, breakeven and chance of profit. Tap *I did this* to update the tracked position.
+
 Plus a trade **Journal** (P&L after charges, win rate, CSV export) and **Rules & Settings** (all limits in ₹, watchlist, custom scan list, extra holidays, backup/restore).
 
 ## Data

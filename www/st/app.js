@@ -1,6 +1,7 @@
 // SRK Trading screens — merged into SRK Day Trader as the Markets, Options, Tools and Journal sections.
 import { addDays, CONFIG, holidayCoverageWarning, inr, isTradingDay, iso, lotSize, nowISTTime, num, roundTripCharges, breakevenMove, todayIST, upcomingExpiries } from './core.js';
 import * as S from './skills.js';
+import * as AD from './advisor.js';
 import * as D from './data.js';
 import { store } from './store.js';
 
@@ -25,7 +26,7 @@ const disclaimer = '<div class="disc">Educational decision-support only — not 
 // ─── navigation ─────────────────────────────────────────────────────────────
 const state = { tab: 'home', sub: { options: 'chain', scan: 'screener', tools: 'sizer', journal: 'today' }, strategySeed: null };
 const SUBS = {
-  options: [['chain', 'Option chain'], ['strategy', 'Strategy'], ['expiry', 'Expiry']],
+  options: [['chain', 'Option chain'], ['advisor', 'Advisor'], ['positions', 'Positions'], ['strategy', 'Builder'], ['expiry', 'Expiry']],
   scan: [['screener', 'Screener'], ['sectors', 'Sectors'], ['tech', 'Technicals']],
   tools: [['sizer', 'Position size'], ['charges', 'Charges'], ['checklist', 'Pre-trade check']],
   journal: [['today', 'Today'], ['review', 'Review']],
@@ -43,7 +44,7 @@ function render() {
   if (!view) return;
   updateBadge();
   const t = state.tab;
-  const screen = { home: Home, options: { chain: Chain, strategy: Strategy, expiry: Expiry }, scan: { screener: Screener, sectors: Sectors, tech: Tech },
+  const screen = { home: Home, options: { chain: Chain, advisor: Advisor, positions: Positions, strategy: Strategy, expiry: Expiry }, scan: { screener: Screener, sectors: Sectors, tech: Tech },
     tools: { sizer: Sizer, charges: Charges, checklist: Checklist }, journal: { today: JournalToday, review: JournalReview } }[t];
   const fn = typeof screen === 'function' ? screen : screen[state.sub[t]];
   view.innerHTML = `<div class="between" style="margin-bottom:10px"><span></span><button id="srcBadge" class="badge">…</button></div>` + (SUBS[t] ? segHtml(t) : '') + '<div id="screen"></div>';
@@ -212,7 +213,7 @@ async function Chain(el) {
       const lot = ch.lot || CONFIG.lot_sizes[sym] || null;
       const days = Math.max(Math.round((new Date(ch.expiry + 'T10:00:00Z') - todayIST()) / 86400000), 0);
       const iv = A.atmIv.ce || A.atmIv.pe || null;
-      state.strategySeed = { symbol: sym, spot: Math.round(A.spot * 100) / 100, days, iv, lot, atm: A.atm, step: guessStep(ch.rows), chain: ch.rows };
+      state.strategySeed = { symbol: sym, spot: Math.round(A.spot * 100) / 100, days, iv, lot, atm: A.atm, step: guessStep(ch.rows), chain: ch.rows, expiry: ch.expiry };
       const fmtW = (xs, k) => xs.map((r) => `${r.strike} <span class="mut">(${num(r[k] / 1000, 0)}k)</span>`).join(', ');
       $('#cOut').innerHTML = `
         <div class="card"><div class="between"><h3>${esc(sym)} <small>spot ${num(A.spot)} · ATM ${A.atm}</small></h3><span class="pill ${pillFor(A.bias)}">${A.bias.toUpperCase()}</span></div>
@@ -276,7 +277,15 @@ function Strategy(el) {
         ${payoffSvg(R)}
         <div class="small">Greeks (position): Δ ${num(R.greeks.delta, 1)} · Γ ${num(R.greeks.gamma, 3)} · Θ/day <b class="${cls(R.greeks.theta)}">${inr(R.greeks.theta)}</b> · Vega/1% ${inr(R.greeks.vega)}</div>
         <div class="small mut">${R.rr ? `Reward:risk ${num(R.rr)} · ` : ''}Est. charges ${inr(R.charges)}${R.legs.some((L) => L.estimated) ? ' · some premiums are theoretical (Black-Scholes)' : ''}</div>
-        <table style="margin-top:8px"><tr><th>Spot at expiry</th><th>P&L</th></tr>${pts.map((x) => `<tr><td>${x}</td><td class="${cls(R.payoff(x))}">${inr(R.payoff(x))}</td></tr>`).join('')}</table></div>`;
+        <table style="margin-top:8px"><tr><th>Spot at expiry</th><th>P&L</th></tr>${pts.map((x) => `<tr><td>${x}</td><td class="${cls(R.payoff(x))}">${inr(R.payoff(x))}</td></tr>`).join('')}</table>
+        <div class="small" style="margin-top:8px"><b>Exit plan:</b> ${esc(AD.exitPlan(pre, R).text)}</div>
+        <button class="btn sec" id="sTrack" style="margin-top:8px">Track this trade (alerts + adjustments)</button></div>`;
+      $('#sTrack').onclick = () => {
+        const sym2 = val('sSym').trim().toUpperCase();
+        const expiry = seed.symbol === sym2 && seed.expiry ? seed.expiry : (upcomingExpiries(INDICES.includes(sym2) || sym2 === 'SENSEX' ? sym2 : 'NIFTY', todayIST(), 1)[0] || {}).expiry;
+        if (!expiry) return toast('No expiry found — load the option chain first');
+        trackPosition({ symbol: sym2, preset: pre, legs: R.legs, lot, lots: nval('sLots') || 1, spot, iv: nval('sIv') || 12, expiry, plan: AD.exitPlan(pre, R) });
+      };
     } catch (e) { $('#sOut').innerHTML = errBox(e); }
   };
 }
@@ -292,6 +301,153 @@ function payoffSvg(R) {
     <path d="${path}" fill="none" stroke="#22c55e" stroke-width="2"/>
     <text x="${pad}" y="${H - 6}">${Math.round(lo)}</text><text x="${X(R.spot) - 14}" y="${H - 6}">${Math.round(R.spot)}</text><text x="${W - 40}" y="${H - 6}">${Math.round(hi)}</text>
     <text x="2" y="${Y(ymax) + 4}">${Math.round(ymax / 1000)}k</text><text x="2" y="${Y(ymin)}">${Math.round(ymin / 1000)}k</text></svg>`;
+}
+
+// ═══ STRATEGY ADVISOR + POSITION WATCH ═════════════════════════════════════
+const positions = () => store.get('positions', []);
+const savePositions = (list) => store.set('positions', list.slice(-60));
+const stepFor = (sym, chain) => (chain && chain.length ? guessStep(chain) : sym === 'BANKNIFTY' || sym === 'SENSEX' ? 100 : 50);
+const daysTo = (exp) => Math.round((new Date(exp + 'T10:00:00Z') - todayIST()) / 86400000);
+const fmtMax = (x) => (x === Infinity || x === -Infinity ? 'Unlimited' : inr(x));
+const STATUS_PILL = { OK: 'g', TARGET: 'g', WARNING: 'y', DANGER: 'r' };
+const legsHtml = (legs) => legs.map((L) => `<div class="between small"><span><b class="${L.side === 'buy' ? 'up' : 'dn'}">${L.side.toUpperCase()}</b> ${L.strike} ${L.kind}</span><span>${num(L.premium, 2)}${L.now != null ? ` → <b>${num(L.now, 2)}</b>` : ''}</span></div>`).join('');
+function trackPosition({ symbol, preset, legs, lot, lots, spot, iv, expiry, plan }) {
+  const list = positions();
+  list.push({ id: Date.now().toString(36), symbol, preset, label: S.PRESETS[preset].label,
+    legs: legs.map((L) => ({ side: L.side, kind: L.kind, strike: +L.strike, premium: +L.premium })),
+    lot, lots, entrySpot: spot, entryIv: iv, expiry, plan, realised: 0, opened: iso(todayIST()) + ' ' + nowISTTime(), status: 'OK', alerts: true, log: [] });
+  savePositions(list);
+  toast('Tracking — alerts on. See Options → Positions');
+  state.sub.options = 'positions'; render();
+}
+
+async function Advisor(el) {
+  const pref = store.get('advisorPrefs', { symbol: 'NIFTY', view: 'auto', lots: 1 });
+  const VIEWS = [['auto', 'Auto — read from the option chain'], ['bullish', 'Bullish'], ['mildly bullish', 'Mildly bullish'], ['neutral', 'Sideways / range'], ['mildly bearish', 'Mildly bearish'], ['bearish', 'Bearish'], ['big move', 'Big move, either way']];
+  el.innerHTML = `<div class="card"><h3>Strategy advisor</h3>
+    <div class="grid2"><div><label>Index</label><select id="aSym">${INDICES.map((s) => `<option ${s === pref.symbol ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    <div><label>Lots</label><input id="aLots" type="number" min="1" value="${pref.lots}"></div></div>
+    <label>Your view</label><select id="aView">${VIEWS.map(([k, l]) => `<option value="${k}" ${k === pref.view ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <button class="btn" id="aGo" style="margin-top:10px">Suggest strategies</button>
+    <div class="small mut" style="margin-top:6px">Tap <b>Track this trade</b> after you place it in your broker app — the app then watches it and alerts you if the market moves against it.</div></div>
+    <div id="aOut"></div>${disclaimer}`;
+  $('#aGo').onclick = async () => {
+    const sym = val('aSym'), lots = Math.max(1, Math.round(nval('aLots') || 1)), vsel = val('aView');
+    store.set('advisorPrefs', { symbol: sym, view: vsel, lots });
+    $('#aOut').innerHTML = `<div class="card">${spin} Reading the ${esc(sym)} option chain…</div>`;
+    try {
+      const ch = await D.optionChain(sym);
+      if (!ch.rows.length) throw new Error('No option data returned');
+      const an = S.analyzeChain(ch.rows, ch.spot), lot = ch.lot || CONFIG.lot_sizes[sym];
+      const days = Math.max(daysTo(ch.expiry), 0), iv = an.atmIv.ce || an.atmIv.pe || 13, step = stepFor(sym, ch.rows);
+      const view = vsel === 'auto' ? an.bias : vsel;
+      const list = AD.suggestStrategies({ view, spot: an.spot, step, days, iv, chain: ch.rows, support: an.support[0]?.strike, resistance: an.resistance[0]?.strike, lot, lots });
+      const reg = store.get('lastRegime');
+      const regWarn = reg && reg.day === iso(todayIST()) && (reg.posture === 'stand_aside' || reg.posture === 'defensive')
+        ? `<div class="small warn" style="margin-top:6px">Market regime is ${esc(reg.posture.replace('_', ' '))} (${reg.score}/100) — use half size or skip; prefer the defined-risk choices.</div>` : '';
+      $('#aOut').innerHTML = `<div class="card"><div class="between"><h3>${esc(sym)} <small>spot ${num(an.spot)} · expiry ${esc(ch.expiry)} (${days}d)</small></h3><span class="pill ${pillFor(view)}">${esc(view.toUpperCase())}</span></div>
+          <div class="small">IV ${num(iv, 1)}% (${list[0].ivLevel}) · expected move to expiry ±${num(list[0].expectedMove, 0)} pts · support ${an.support[0]?.strike ?? '—'} · resistance ${an.resistance[0]?.strike ?? '—'}</div>
+          <div class="small mut">${vsel === 'auto' ? `View from the chain: ${esc(an.reasons.join('; ') || 'no strong signal')}` : 'Using your view.'} · ${esc(ch.source)}</div>${regWarn}</div>` +
+        list.map((x, i) => `<div class="card"><div class="between"><h3>${esc(x.label)} <small>${lots} × ${lot}</small></h3>${x.best ? '<span class="pill g">BEST FIT</span>' : ''}</div>
+          <div class="small" style="margin-bottom:6px">${esc(x.why)}</div>${legsHtml(x.legs)}
+          <div class="grid2" style="margin-top:8px"><div class="tile"><div class="k">Net ${x.netType}</div><div class="v">${inr(Math.abs(x.netTotal))}</div></div>
+            <div class="tile"><div class="k">Chance of profit</div><div class="v">${x.pop == null ? '—' : num(x.pop, 0) + '%'}</div></div>
+            <div class="tile"><div class="k">Max profit</div><div class="v up">${fmtMax(x.maxProfit)}</div></div><div class="tile"><div class="k">Max loss</div><div class="v dn">${fmtMax(x.maxLoss)}</div></div></div>
+          <div class="small" style="margin-top:6px">Breakeven: <b>${x.breakevens.join(' / ') || '—'}</b></div>
+          <div class="small" style="margin-top:4px"><b>Exit plan:</b> ${esc(x.plan.text)}</div>
+          <button class="btn sec" data-track="${i}" style="margin-top:8px">Track this trade</button></div>`).join('');
+      $$('[data-track]').forEach((b) => (b.onclick = () => {
+        const x = list[+b.dataset.track];
+        trackPosition({ symbol: sym, preset: x.name, legs: x.legs, lot, lots, spot: an.spot, iv, expiry: ch.expiry, plan: x.plan });
+      }));
+    } catch (e) { $('#aOut').innerHTML = errBox(e) + '<div class="card small mut">If the free NSE source is blocked, log in to Angel One or HDFC Securities in Settings for live option chains.</div>'; }
+  };
+}
+
+async function evalPosition(p) {
+  const ch = await D.optionChain(p.symbol, p.expiry);
+  if (ch.expiry && ch.expiry !== p.expiry) throw new Error(`Expiry ${p.expiry} is not in the chain any more (expired?). Close this position.`);
+  const an = S.analyzeChain(ch.rows, ch.spot);
+  const ctx = { spot: an.spot, days: Math.max(daysTo(p.expiry), 0), iv: an.atmIv.ce || an.atmIv.pe || p.entryIv || 13, chain: ch.rows, step: stepFor(p.symbol, ch.rows) };
+  return { m: AD.monitorPosition(p, ctx), ctx, source: ch.source };
+}
+function recordStatus(p, m, silent) {
+  const list = positions(), q = list.find((x) => x.id === p.id); if (!q) return;
+  const prev = q.status || 'OK';
+  if (!silent && m.status !== prev && m.status !== 'OK' && window.SRKApp && window.SRKApp.notify) {
+    const tip = m.adjustments[0] ? ` Suggested: ${m.adjustments[0].title}.` : '';
+    window.SRKApp.notify(`${q.label} ${q.symbol}: ${m.status === 'TARGET' ? 'target reached' : m.status === 'DANGER' ? 'act now' : 'moving against you'}`,
+      `${m.reasons[0]} P&L ${inr(m.pnl)}.${tip}`);
+  }
+  q.status = m.status; q.lastPnl = Math.round(m.pnl); q.lastSpot = m.spot; q.lastCheck = nowISTTime();
+  savePositions(list);
+}
+let watching = false;
+async function watchPositions() {
+  const open = positions().filter((p) => !p.closed && p.alerts !== false);
+  const t = nowISTTime();
+  if (watching || !open.length || !isTradingDay(todayIST()) || t < '09:16' || t > '15:30') return;
+  watching = true;
+  try { for (const p of open) { try { const { m } = await evalPosition(p); recordStatus(p, m, false); } catch { /* try again next minute */ } } }
+  finally { watching = false; }
+}
+setInterval(watchPositions, 60000);
+setTimeout(watchPositions, 8000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) watchPositions(); });
+
+function Positions(el) {
+  const all = positions(), open = all.filter((p) => !p.closed), closed = all.filter((p) => p.closed).slice(-8).reverse();
+  const closedHtml = closed.length ? `<div class="card"><h3>Closed</h3>${closed.map((p) => `<div class="between small"><span>${esc(p.label)} ${esc(p.symbol)} <span class="mut">${esc(p.expiry)}</span></span><b class="${cls(p.finalPnl)}">${inr(p.finalPnl)}</b></div>`).join('')}</div>` : '';
+  if (!open.length) {
+    el.innerHTML = `<div class="card"><h3>No open positions</h3><div class="small">Get a strategy from <b>Advisor</b> (or build one in <b>Builder</b>), place it in your broker app, then tap <b>Track this trade</b>. The app checks it every minute during market hours and alerts you with adjustment ideas when the market moves against it or your target is hit.</div>
+      <button class="btn sec" id="toAdv" style="margin-top:8px">Open Advisor</button></div>${closedHtml}${disclaimer}`;
+    $('#toAdv').onclick = () => { state.sub.options = 'advisor'; render(); };
+    return;
+  }
+  el.innerHTML = open.map((p) => `<div class="card" id="pc-${p.id}">${spin} Checking ${esc(p.label)} ${esc(p.symbol)}…</div>`).join('') + closedHtml +
+    '<div class="small mut" style="margin:6px 2px">Alerts work while SRK Day Trader is open (or in the background, if your phone allows it). Adjustment prices are today’s LTP; charges not included.</div>' + disclaimer;
+  open.forEach((p) => showPosition(p));
+}
+async function showPosition(p) {
+  const box = document.getElementById('pc-' + p.id); if (!box) return;
+  try {
+    const { m, ctx, source } = await evalPosition(p);
+    recordStatus(p, m, true);
+    box.innerHTML = `<div class="between"><h3>${esc(p.label)} <small>${esc(p.symbol)} · ${esc(p.expiry)} (${ctx.days}d) · ${p.lots}×${p.lot}</small></h3><span class="pill ${STATUS_PILL[m.status]}">${m.status}</span></div>
+      <div class="grid3"><div class="tile"><div class="k">P&amp;L now</div><div class="v ${cls(m.pnl)}">${inr(m.pnl)}</div></div>
+        <div class="tile"><div class="k">Spot</div><div class="v">${num(ctx.spot, 0)}</div><div class="small ${cls(ctx.spot - p.entrySpot)}">${sgn(ctx.spot - p.entrySpot, 0)} pts</div></div>
+        <div class="tile"><div class="k">Breakeven</div><div class="v small">${m.breakevens.join(' / ') || '—'}</div></div></div>
+      <div class="small" style="margin-top:6px">Target ${inr(p.plan?.target ?? 0)} · Stop ${inr(p.plan?.stop ?? 0)} · Max profit ${fmtMax(m.maxProfit)} · Max loss ${fmtMax(m.maxLoss)}${p.realised ? ` · booked ${inr(p.realised)}` : ''}</div>
+      <ul class="notes small">${m.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <div style="margin:6px 0">${legsHtml(m.legs)}</div>
+      <h3 style="margin-top:10px">${m.status === 'TARGET' || (m.pnl > 0 && m.status === 'OK') ? 'Lock in / grow the profit' : 'How to adjust'}</h3>
+      ${m.adjustments.map((a, i) => `<details class="tile" style="margin-top:6px"><summary><b>${esc(a.title)}</b></summary>
+        <div class="small" style="margin-top:4px">${esc(a.why)}</div>
+        <ol class="small" style="margin:6px 0 0;padding-left:18px">${a.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+        <div class="small" style="margin-top:4px">${a.cash >= 0 ? 'You receive' : 'You pay'} <b>${inr(Math.abs(a.cash))}</b> now.</div>
+        ${a.newLegs.length ? `<div class="small" style="margin-top:2px">After: max loss <b class="dn">${fmtMax(a.after.maxLoss)}</b> (was ${fmtMax(m.maxLoss)}) · max profit <b class="up">${fmtMax(a.after.maxProfit)}</b> · breakeven ${a.after.breakevens.join(' / ') || '—'}${a.after.pop != null ? ` · chance of profit ${num(a.after.pop, 0)}%` : ''}</div>` : `<div class="small" style="margin-top:2px">Result: ${m.pnl >= 0 ? 'profit' : 'loss'} of <b class="${cls(m.pnl)}">${inr(m.pnl)}</b> booked.</div>`}
+        <button class="btn sm sec" data-apply="${i}" style="margin-top:6px">I did this — update the position</button></details>`).join('')}
+      <div class="row" style="margin-top:10px"><button class="btn sm sec" data-chk>↻ Check now</button><button class="btn sm sec" data-al>${p.alerts === false ? 'Alerts off' : 'Alerts on'}</button><button class="btn sm sec" data-close>Close position</button></div>
+      <div class="small mut" style="margin-top:4px">${esc(source)} · checked ${nowISTTime()}</div>`;
+    $$('[data-apply]', box).forEach((b) => (b.onclick = () => {
+      const a = m.adjustments[+b.dataset.apply], list = positions(), q = list.find((x) => x.id === p.id); if (!q) return;
+      q.log = (q.log || []).concat({ at: iso(todayIST()) + ' ' + nowISTTime(), title: a.title, steps: a.steps });
+      q.legs = a.newLegs; q.realised = a.newRealised; q.status = 'OK';
+      if (!q.legs.length) { q.closed = true; q.finalPnl = Math.round(a.newRealised); }
+      else if (q.plan) q.plan = { ...q.plan, target: Math.max(q.plan.target, a.newRealised + 1) };
+      savePositions(list); toast(q.closed ? 'Position closed' : 'Position updated'); render();
+    }));
+    $('[data-chk]', box).onclick = () => { box.innerHTML = spin + ' Checking…'; D.clearCache(); showPosition(p); };
+    $('[data-al]', box).onclick = () => { const list = positions(), q = list.find((x) => x.id === p.id); q.alerts = q.alerts === false; savePositions(list); render(); };
+    $('[data-close]', box).onclick = () => {
+      const list = positions(), q = list.find((x) => x.id === p.id); q.closed = true; q.finalPnl = Math.round(m.pnl);
+      savePositions(list); toast(`Closed at ${inr(m.pnl)}`); render();
+    };
+  } catch (e) {
+    box.innerHTML = `<h3>${esc(p.label)} <small>${esc(p.symbol)} · ${esc(p.expiry)}</small></h3>${errBox(e)}<div class="row"><button class="btn sm sec" data-chk>↻ Retry</button><button class="btn sm sec" data-del>Remove</button></div>`;
+    $('[data-chk]', box).onclick = () => showPosition(p);
+    $('[data-del]', box).onclick = () => { const list = positions(), q = list.find((x) => x.id === p.id); q.closed = true; q.finalPnl = q.lastPnl ?? 0; savePositions(list); render(); };
+  }
 }
 
 // ═══ EXPIRY ═════════════════════════════════════════════════════════════════

@@ -128,6 +128,27 @@ export async function angelCandles(exchange, token, days = 400, interval = 'ONE_
     { exchange, symboltoken: String(token), interval, fromdate: f(from, '09:15'), todate: f(to, '15:30') });
   return (data || []).map((c) => ({ date: String(c[0]).slice(0, 10), open: +c[1], high: +c[2], low: +c[3], close: +c[4], volume: +c[5] || 0 }));
 }
+// Algo lab: years of intraday candles, fetched in ≤90-day chunks (Angel One allows 100 days per call for 5-minute bars).
+export const ANGEL_ALGO_INDEX = { NIFTY: ['NSE', '99926000'], BANKNIFTY: ['NSE', '99926009'], SENSEX: ['BSE', '99919000'] };
+export async function angelIntraday(exchange, token, days, interval = 'FIVE_MINUTE', onProgress = null) {
+  const end = new Date(Date.now() + 5.5 * 3600000), out = [], seen = new Set();
+  const f = (d, t) => `${iso(d)} ${t}`;
+  const chunks = Math.ceil(days / 90);
+  for (let k = chunks - 1; k >= 0; k--) {
+    const to = addDays(end, -k * 90), from = addDays(to, -(Math.min(90, days - k * 90) - 1));
+    try {
+      const data = await angelPost('/rest/secure/angelbroking/historical/v1/getCandleData',
+        { exchange, symboltoken: String(token), interval, fromdate: f(from, '09:15'), todate: f(to, '15:30') });
+      for (const c of data || []) {
+        const t = Date.parse(c[0]); if (!t || seen.has(t)) continue;
+        seen.add(t); out.push({ t, o: +c[1], h: +c[2], l: +c[3], c: +c[4], v: +c[5] || 0 });
+      }
+    } catch (e) { if (/token|session|invalid/i.test(e.message)) throw e; console.warn('Angel chunk failed', e); }
+    if (onProgress) onProgress(chunks - k, chunks);
+    await new Promise((r) => setTimeout(r, 450));   // stay under Angel One's 3 requests/second limit
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
 export async function angelQuote(exchangeTokens, mode = 'FULL') {
   const out = [];
   // max 50 tokens per request

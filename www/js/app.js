@@ -67,7 +67,7 @@
 
   // ------------------------------------------------------------ navigation
   const TABS = [
-    ["today", "Today", "◉"], ["scalp", "Scalp desk", "⚡"], ["market", "Market Read", "◎"], ["scan", "Scanner", "⌕"], ["trade", "Trade Desk", "⇅"],
+    ["today", "Today", "◉"], ["scalp", "Scalp desk", "⚡"], ["algo", "Algo lab", "∿"], ["market", "Market Read", "◎"], ["scan", "Scanner", "⌕"], ["trade", "Trade Desk", "⇅"],
     ["options", "Options", "⛓"], ["markets", "Markets & flows", "▲"], ["stscan", "Screener & sectors", "▦"], ["tools", "Size & charges", "⚖"], ["journal", "Journal", "▤"],
     ["news", "News", "✉"], ["alerts", "Alerts", "⏰"], ["earnings", "Earnings", "₹"], ["deals", "Bulk & Block", "⛁"],
     ["settings", "Rules & Settings", "⚙"], ["about", "About", "ⓘ"],
@@ -134,6 +134,7 @@
         <p><b>8:45</b> — <a href="#" data-go="markets" class="up">Markets &amp; flows</a> (regime, FII/DII) and <a href="#" data-go="market" class="up">Market Read</a> for Nifty / Bank Nifty.</p>
         <p><b>9:00</b> — <a href="#" data-go="scan" class="up">Scanner</a>: daily setups across Nifty stocks, then <a href="#" data-go="news" class="up">News</a> on what it found.</p>
         <p><b>9:30</b> — Opening-range breakout scan (first 15 min high).</p>
+        <p><b>Algo lab</b> — <a href="#" data-go="algo" class="up">backtest</a> a straddle, ORB or trend algo on Nifty / Bank Nifty / Sensex / F&amp;O stocks, then paper trade it.</p>
         <p><b>Scalp desk</b> — option chain, gate, sizing and paper scalps on Nifty / Bank Nifty options.</p>
         <p><b>Day trade</b> — Entry timer → Exit plan → Time Machine odds → Size in ₹ → Risk check → Order ticket.</p>
         <p><b>${esc(r.flatBy)}</b> — Be flat. MIS positions are auto-squared off by brokers around 3:15–3:20 PM.</p>
@@ -702,7 +703,7 @@ Square off : by ${r.flatBy} IST`;
   // ---------------------------------------------------------- More + About
   VIEWS.more = (v) => {
     v.innerHTML = `<h1>More</h1><div class="menu">
-      ${[["market", "◎", "Market Read", "Bias, regime, breadth, global cues"], ["options", "⛓", "Options", "Chain, strategies, expiry"], ["markets", "▲", "Markets & flows", "Regime score, FII/DII"],
+      ${[["algo", "∿", "Algo lab", "Backtest + paper-trade algos"], ["market", "◎", "Market Read", "Bias, regime, breadth, global cues"], ["options", "⛓", "Options", "Chain, strategies, expiry"], ["markets", "▲", "Markets & flows", "Regime score, FII/DII"],
         ["stscan", "▦", "Screener & sectors", "VCP, breakouts, sector rotation"], ["tools", "⚖", "Size & charges", "Lots, F&O charges, checklist"], ["scan", "⌕", "Day-trade scanner", "Nifty setups, opening range"],
         ["news", "✉", "News Monitor", "Headlines that move your stocks"], ["alerts", "⏰", "Price Alerts", "Stop, target, square-off"], ["earnings", "₹", "Earnings Analyst", "What changed this quarter"],
         ["deals", "⛁", "Bulk & Block Deals", "Follow the big investors"], ["settings", "⚙", "Rules & Settings", "Capital, limits, watchlist"], ["about", "ⓘ", "About", "How SRK Day Trader works"]]

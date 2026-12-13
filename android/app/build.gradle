@@ -13,7 +13,7 @@ android {
         minSdk 24
         targetSdk 35
         versionCode(200 + srkBuild)
-        versionName "1.1.${srkBuild}"
+        versionName "1.2.${srkBuild}"
     }
 
     // Fixed signing key kept in the repo (signing/debug.keystore) so every

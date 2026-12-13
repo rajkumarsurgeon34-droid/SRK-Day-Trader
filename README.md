@@ -2,7 +2,7 @@
 
 **One Indian-market trading app for Android and Windows 11** — by Dr. M. Rajkumar, ShazVerse Technologies.
 
-Version 1.1 merges three SRK projects into SRK Day Trader:
+Version 1.2 adds the **Algo lab** (backtest + paper trading). Version 1.1 merged three SRK projects into SRK Day Trader:
 
 | Section | From | What it does |
 | --- | --- | --- |
@@ -42,6 +42,16 @@ Every push to `main` builds both and publishes a new release (GitHub Actions, `.
 | Price Alerts | Stop, target, above/below, % move, time; opening bell and flat-by (square-off) reminder |
 | Earnings Analyst | Quarterly revenue, profit, margins, EPS, year-on-year |
 | Bulk & Block Deals | NSE's daily big-investor deals, with a "follow these investors" list (India's answer to the Pelosi tracker) |
+
+## Algo lab (More → Algo lab) — new in 1.2
+
+Strategy → backtest → paper trade, the same path as building an algo by hand:
+
+- **Instruments:** Nifty 50, Bank Nifty, Sensex, or any F&O stock (enter its lot size).
+- **Three algos, all settings editable:** 9:20 short straddle (stop-loss per leg, optional stop-to-cost), opening-range breakout (buy ATM CE/PE), and EMA / VWAP + Supertrend trend (buy ATM CE/PE).
+- **Backtest:** last 60 days free (Yahoo 5-minute candles), or 1, 2 or 3 years with your Angel One login. Shows return %, equity curve, win rate, profit factor, drawdown, monthly P&L, every trade, and an "Is it real or luck?" check (enough trades, both halves profitable, green months, drawdown, charges).
+- **Paper trading:** start any tested algo; during market hours the app checks it every minute on live candles, records entries and exits, notifies you, and for Nifty / Bank Nifty also notes the real option LTP from the live chain. A "Ready for real money?" checklist tracks 40+ paper days. The app must be open (or in the background) for paper trading to run.
+- **Honest limits:** option premiums in backtests are modelled with Black-Scholes from the previous day's India VIX (prices of expired contracts are not free). Slippage and all F&O charges are included. No real orders are ever placed.
 
 ## Strategy advisor and position watch (Options → Advisor / Positions)
 

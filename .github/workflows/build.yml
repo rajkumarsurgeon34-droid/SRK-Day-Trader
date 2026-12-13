@@ -20,6 +20,7 @@ jobs:
           node tests/core.test.js
           node tests/scalp.test.js
           node --test tests/st/logic.test.mjs
+          node tests/algo.test.js
 
   android:
     needs: test
@@ -52,7 +53,7 @@ jobs:
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           unzip -p "$APK" 'classes*.dex' | grep -a -q 'Lcom/shazverse/srkdaytrader/MainActivity;' || { echo 'MainActivity missing'; exit 1; }
-          for f in assets/www/js/app.js assets/www/js/scalp.js assets/www/st/app.js; do unzip -l "$APK" | grep -q "$f" || { echo "$f missing"; exit 1; }; done
+          for f in assets/www/js/app.js assets/www/js/scalp.js assets/www/st/app.js assets/www/js/algo.js assets/www/js/algo-ui.js; do unzip -l "$APK" | grep -q "$f" || { echo "$f missing"; exit 1; }; done
           cp "$APK" ../SRK-DayTrader.apk
       - uses: actions/upload-artifact@v4
         with: { name: SRK-DayTrader-apk, path: SRK-DayTrader.apk }

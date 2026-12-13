@@ -16,7 +16,7 @@
 
   let cfg = Object.assign({ inst: "NIFTY", stock: "RELIANCE", strategy: "straddle", lots: 1, capital: 200000, slipPct: 1, brokerage: 20, period: "d60", lotSize: "", strikeStep: "", params: {} }, S.get("cfg", {}));
   const saveCfg = () => S.set("cfg", cfg);
-  let last = null, busy = false;
+  let last = null, lastOpt = null, busy = false;
 
   const waitST = () => window.STApp ? Promise.resolve(window.STApp) : new Promise((r) => window.addEventListener("stapp-ready", () => r(window.STApp), { once: true }));
   function engineCfg(c) {
@@ -81,8 +81,8 @@
         </div>
         <label>Backtest period</label>
         <div class="seg2">${Object.keys(PERIODS).map((k) => `<button class="${cfg.period === k ? "on" : ""}" data-aper="${k}">${PERIODS[k][0]}</button>`).join("")}</div>
-        <p class="muted small">60 days works free (Yahoo). 1–3 years needs your Angel One login.</p>
-        <div class="btns"><button class="b pri" id="aRun">Run backtest</button><button class="b" id="aPaper">Start paper trading this algo</button></div>
+        <p class="muted small">60 days works free (Yahoo). 1–3 years needs your Angel One login. <b>Optimise + verify</b> tunes the settings on the first two-thirds of the period and then tests them, unchanged, on the last third — use 3 years for it.</p>
+        <div class="btns"><button class="b pri" id="aRun">Run backtest</button><button class="b pri" id="aOpt">Optimise + verify</button><button class="b" id="aPaper">Start paper trading this algo</button></div>
         <div id="aProg" class="muted small" style="margin-top:8px"></div>
       </div>
       <div id="aRes"></div>
@@ -100,8 +100,8 @@
       if ($("#aStock", v)) { cfg.stock = $("#aStock", v).value.trim().toUpperCase(); cfg.lotSize = $("#aLot", v).value; cfg.strikeStep = $("#aStep", v).value; }
       saveCfg();
     };
-    v.querySelectorAll("[data-ainst]").forEach((b) => (b.onclick = () => { read(); cfg.inst = b.dataset.ainst; cfg.lotSize = ""; saveCfg(); last = null; A.render(); }));
-    v.querySelectorAll("[data-astrat]").forEach((b) => (b.onclick = () => { read(); cfg.strategy = b.dataset.astrat; saveCfg(); last = null; A.render(); }));
+    v.querySelectorAll("[data-ainst]").forEach((b) => (b.onclick = () => { read(); cfg.inst = b.dataset.ainst; cfg.lotSize = ""; saveCfg(); last = null; lastOpt = null; A.render(); }));
+    v.querySelectorAll("[data-astrat]").forEach((b) => (b.onclick = () => { read(); cfg.strategy = b.dataset.astrat; saveCfg(); last = null; lastOpt = null; A.render(); }));
     v.querySelectorAll("[data-aper]").forEach((b) => (b.onclick = () => { read(); cfg.period = b.dataset.aper; saveCfg(); A.render(); }));
     $("#aRun", v).onclick = async () => {
       read(); if (busy) return;
@@ -121,6 +121,23 @@
       } catch (err) { prog.innerHTML = `<span class="down">${esc(err.message || err)}</span>`; }
       busy = false;
     };
+    $("#aOpt", v).onclick = async () => {
+      read(); if (busy) return;
+      const ec = engineCfg();
+      if (!AL.INSTR[ec.inst] && !(ec.lotSize > 0)) return A.toast("Enter the lot size for " + ec.inst);
+      busy = true; const prog = $("#aProg", v);
+      try {
+        prog.textContent = "Loading India VIX…";
+        const vix = await vixPrevMap().catch(() => null);
+        prog.textContent = "Loading candles…";
+        const data = await loadBars(ec, PERIODS[cfg.period][1], (a, b) => (prog.textContent = "Loading candles from Angel One… " + a + " / " + b));
+        const o = await AL.optimise(data.bars, ec, vix, { onProgress: (a, b) => (prog.textContent = "Testing settings " + a + " / " + b + "…"), yield: () => new Promise((r) => setTimeout(r, 0)) });
+        lastOpt = Object.assign(o, { source: data.source });
+        prog.textContent = "";
+        showOpt($("#aRes", v));
+      } catch (err) { prog.innerHTML = `<span class="down">${esc(err.message || err)}</span>`; }
+      busy = false;
+    };
     $("#aPaper", v).onclick = () => {
       read(); const ec = engineCfg();
       if (!AL.INSTR[ec.inst] && !(ec.lotSize > 0)) return A.toast("Enter the lot size for " + ec.inst);
@@ -128,7 +145,7 @@
       bots.push({ id: "B" + Date.now().toString(36), cfg: ec, started: C.ist(C.nowSec()).date, active: true, days: {}, backtest: last && last.cfg.strategy === ec.strategy && last.cfg.inst === ec.inst ? { perDay: last.stats.total / Math.max(1, last.stats.days), secondHalf: last.stats.secondHalf } : null });
       S.set("bots", bots); A.askNotify(); A.toast("Paper trading started"); paintBots($("#aBots", v)); poll(true);
     };
-    if (last) showResult($("#aRes", v));
+    if (lastOpt && lastOpt.cfg.strategy === cfg.strategy) showOpt($("#aRes", v)); else if (last) showResult($("#aRes", v));
     paintBots($("#aBots", v));
   };
 
@@ -168,10 +185,48 @@
     $("#aCsv", el).onclick = () => A.copy("date,entry,trade,legs,gross,charges,pnl\n" + r.trades.map((t) => [t.date, AL.clock(t.entryMin), t.tag,
       t.legs.map((l) => l.side + " " + l.strike + l.type + " " + l.entry + "->" + l.exit + " " + l.reason).join(" | "), t.gross, t.charges, t.pnl].map((x) => '"' + String(x).replace(/"/g, "'") + '"').join(",")).join("\n"));
   }
+  // ------------------------------------------------------------ optimise + verify result
+  const PLABEL = Object.assign({}, LABEL, { slToCost: "Stop to cost", entryTime: "Entry", orMinutes: "Range min", stMult: "ST mult" });
+  const fmtParams = (p) => Object.keys(p).map((k) => (PLABEL[k] || k).replace(/ \(.*\)/, "") + ": " + (typeof p[k] === "boolean" ? (p[k] ? "yes" : "no") : p[k] + (/Pct$/.test(k) ? "%" : ""))).join(" · ");
+  function showOpt(el) {
+    const o = lastOpt, e = o.cfg, b = o.best;
+    const col = o.tone === "good" ? "up" : o.tone === "bad" ? "down" : "warn";
+    const row = (lbl, a, z, f) => `<tr><td>${lbl}</td><td>${f(a)}</td><td><b>${f(z)}</b></td></tr>`;
+    const ret = (st) => `<span class="${cls(st.total)}">${pct(st.returnPct, 1)}</span>`;
+    el.innerHTML = `<div class="card">
+      <div class="muted small">${esc(instLabel(e))} · ${esc(AL.STRATS[e.strategy].label)} · ${o.tested} setting combinations · ${esc(o.source)}</div>
+      <h3 style="margin-top:10px">Verdict</h3>
+      <div class="verdict ${col}" style="font-size:22px;line-height:1.35">${esc(o.verdict)}</div>
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin:14px 0 6px">
+        <div><div class="muted small">Tuning period<br>${esc(o.inFrom)} → ${esc(o.inTo)}</div><div style="font-size:30px;font-weight:900">${ret(b.ins)}</div></div>
+        <div><div class="muted small">Unseen period (counts)<br>${esc(o.outFrom)} → ${esc(o.outTo)}</div><div style="font-size:30px;font-weight:900">${ret(b.out)}</div></div>
+      </div>
+      <canvas id="aEq" height="220"></canvas>
+      <p class="muted small">Left of the dotted line the settings were tuned; right of it they ran blind.</p>
+      <div class="scroll"><table><tr><th>Best settings</th><th>Tuning</th><th>Unseen</th></tr>
+        ${row("P&amp;L after charges", b.ins.total, b.out.total, (x) => `<span class="${cls(x)}">${inr(x, 0)}</span>`)}
+        ${row("Per trading day", o.inPerDay, o.outPerDay, (x) => `<span class="${cls(x)}">${inr(x, 0)}</span>`)}
+        ${row("Trades", b.ins.trades, b.out.trades, (x) => x)}
+        ${row("Win rate", b.ins.winRate, b.out.winRate, (x) => x.toFixed(0) + "%")}
+        ${row("Max drawdown", b.ins.maxDD, b.out.maxDD, (x) => `<span class="down">${inr(x, 0)}</span>`)}
+        ${o.outCagr != null ? `<tr><td>Yearly rate (unseen)</td><td></td><td><b class="${cls(o.outCagr)}">${pct(o.outCagr, 1)}</b></td></tr>` : ""}
+      </table></div>
+      <p class="small"><b>Best settings:</b> ${esc(fmtParams(b.params))}</p>
+      <p class="small muted">Your current settings on the unseen period: <span class="${cls(o.dflt.out.total)}">${inr(o.dflt.out.total, 0)}</span> (tuning period ${inr(o.dflt.ins.total, 0)}).</p>
+      <h3>Top 5 settings from tuning — what happened next</h3>
+      <div class="scroll"><table><tr><th>Settings</th><th>Tuning</th><th>Unseen</th></tr>${o.top.map((r) => `<tr><td style="text-align:left" class="small">${esc(fmtParams(r.params))}</td>
+        <td class="${cls(r.ins.total)}">${inr(r.ins.total, 0)}</td><td class="${cls(r.out.total)}"><b>${inr(r.out.total, 0)}</b></td></tr>`).join("")}</table></div>
+      <p class="small">${o.topGreen} of 5 stayed profitable on unseen data. A real edge keeps most of them green; a lucky fit doesn't.</p>
+      <div class="btns"><button class="b" id="aUse">Use the best settings</button></div>
+      <div class="note small" style="margin-top:12px">Even a "holds up" result is a backtest with modelled premiums. Paper trade it for 2–3 months before any real money.</div></div>`;
+    const ins = b.inRun.daily, outD = b.outRun.daily, off = ins.length ? ins[ins.length - 1].equity : 0;
+    drawEquity($("#aEq", el), ins.concat(outD.map((d) => Object.assign({}, d, { equity: d.equity + off }))), e.capital, ins.length);
+    $("#aUse", el).onclick = () => { cfg.params[e.strategy] = Object.assign({}, b.full); saveCfg(); lastOpt = null; A.toast("Best settings filled in"); A.render(); };
+  }
   const n2 = (x) => (x == null ? "—" : Number(x).toFixed(2));
   const check = (ok, yes, no) => `<div class="check"><span class="i">${ok ? "✅" : "⚠️"}</span><div>${esc(ok ? yes : no)}</div></div>`;
 
-  function drawEquity(cv, daily, capital) {
+  function drawEquity(cv, daily, capital, splitAt) {
     if (!cv || !daily.length) return;
     const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 600, H = 220;
     cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
@@ -186,6 +241,8 @@
     g.beginPath(); ys.forEach((y, i) => (i ? g.lineTo(X(i), Y(y)) : g.moveTo(X(i), Y(y))));
     g.strokeStyle = col; g.lineWidth = 2.5; g.stroke();
     g.lineTo(X(ys.length - 1), Bm); g.lineTo(X(0), Bm); g.closePath(); g.fillStyle = up ? "rgba(34,197,94,.14)" : "rgba(240,68,68,.14)"; g.fill();
+    if (splitAt) { g.setLineDash([3, 4]); g.strokeStyle = "#f5b301"; g.lineWidth = 2; g.beginPath(); g.moveTo(X(splitAt - 0.5), T); g.lineTo(X(splitAt - 0.5), Bm); g.stroke(); g.setLineDash([]);
+      g.fillStyle = "#f5b301"; g.fillText("unseen →", Math.min(X(splitAt - 0.5) + 4, R - 60), T + 12); }
     g.fillStyle = "#a9b6c6"; g.fillText(daily[0].date, L, H - 6); const lt = daily[daily.length - 1].date; g.fillText(lt, R - g.measureText(lt).width, H - 6);
   }
 

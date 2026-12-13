@@ -64,3 +64,19 @@ assert.strictEqual(p.date, lastDay);
 assert.strictEqual(p.lastBar, "12:00 PM");
 assert(p.open.length + p.trades.length === 1, "one straddle today");
 console.log("algo tests passed");
+
+// optimise + verify: tunes on the first 2/3, judges on the last 1/3 only
+(async () => {
+  const long = market(150, 11, 0);
+  let calls = 0;
+  const o = await A.optimise(long, { inst: "NIFTY", strategy: "orb", lots: 1, capital: 200000, slipPct: 1, params: A.STRATS.orb.defaults }, null, { onProgress: () => calls++ });
+  assert.strictEqual(o.tested, A.combos("orb").length); assert.strictEqual(calls, o.tested);
+  assert(o.inTo < o.outFrom, "tuning and test periods do not overlap");
+  assert(o.best.outRun.trades.every((t) => t.date >= o.outFrom), "out-of-sample trades only from unseen days");
+  assert(o.best.inRun.trades.every((t) => t.date <= o.inTo), "in-sample trades only from tuning days");
+  assert(["good", "warn", "bad"].includes(o.tone));
+  const t = await A.optimise(long, { inst: "NIFTY", strategy: "trend", lots: 1, params: A.STRATS.trend.defaults }, null);
+  assert.strictEqual(t.tested, 24);
+  console.log("optimise orb:", o.verdict.split(" —")[0], "| in ₹" + o.best.ins.total, "out ₹" + o.best.out.total);
+  console.log("optimise tests passed");
+})().catch((e) => { console.error(e); process.exit(1); });

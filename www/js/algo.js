@@ -244,22 +244,24 @@
   }
 
   // ------------------------------------------------------------ backtest
-  function backtest(bars, cfg, vixPrev) {
+  // range (optional): { from, to } ISO dates — test only those days; candles before them still warm the indicators
+  function backtest(bars, cfg, vixPrev, range, P0) {
     const ins = instrument(cfg);
-    const P = prepare(bars, { params: cfg.params });
+    const P = P0 || prepare(bars, { params: cfg.params });
     if (!P.dayList.length) throw new Error("No candles to test on");
     const capital = +cfg.capital || 200000;
     const trades = [], daily = [];
     let eq = 0, peak = 0, maxDD = 0;
-    P.dayList.forEach((d, i) => {
-      if (i === 0 && cfg.strategy === "trend") return;   // first day only warms up the indicators
+    const days = P.dayList.filter((d, i) => !(i === 0 && cfg.strategy === "trend") && (!range || ((!range.from || d >= range.from) && (!range.to || d <= range.to))));
+    if (!days.length) throw new Error("No trading days in that range");
+    days.forEach((d) => {
       const r = runDay(P, d, cfg, { ins, iv: ivFor(d, P, ins, vixPrev), complete: true });
       const dp = r.trades.reduce((a, t) => a + t.pnl, 0);
       trades.push.apply(trades, r.trades);
       eq += dp; peak = Math.max(peak, eq); maxDD = Math.max(maxDD, peak - eq);
       daily.push({ date: d, pnl: Math.round(dp * 100) / 100, equity: Math.round(eq * 100) / 100 });
     });
-    return { cfg, ins, interval: P.interval, from: P.dayList[0], to: P.dayList[P.dayList.length - 1], trades, daily, stats: stats(trades, daily, capital, maxDD) };
+    return { cfg, ins, interval: P.interval, from: days[0], to: days[days.length - 1], trades, daily, stats: stats(trades, daily, capital, maxDD) };
   }
 
   function stats(trades, daily, capital, maxDD) {
@@ -287,6 +289,55 @@
     };
   }
 
+  // ------------------------------------------------------------ optimise + verify (walk-forward)
+  // Tune the settings on the first part of the history (in-sample), then run the winner, untouched,
+  // on the later part it has never seen (out-of-sample). Only out-of-sample results count.
+  const GRID = {
+    straddle: { entryTime: ["09:20", "09:30", "09:45"], slPct: [20, 25, 30, 40], slToCost: [true, false] },
+    orb: { orMinutes: [15, 30], slPct: [25, 35, 50], tgtPct: [50, 80, 120] },
+    trend: { emas: [[9, 21], [5, 13], [13, 34]], stMult: [2, 3], slPct: [25, 40], tgtPct: [60, 100] },
+  };
+  function combos(strategy) {
+    const g = GRID[strategy]; let out = [{}];
+    for (const k of Object.keys(g)) out = out.flatMap((o) => g[k].map((v) => Object.assign({}, o, k === "emas" ? { fast: v[0], slow: v[1] } : { [k]: v })));
+    return out;
+  }
+  const score = (st) => st.total - 0.5 * st.maxDD;   // reward profit, punish deep drawdowns
+  // yields between combos so the screen stays responsive; onProgress(done, total)
+  async function optimise(bars, cfg, vixPrev, opts) {
+    opts = opts || {};
+    const split = opts.split || 2 / 3;
+    const base = prepare(bars, { params: cfg.params });
+    const days = base.dayList;
+    if (days.length < 60) throw new Error("Need at least 60 trading days — pick a longer period (1–3 years).");
+    const cut = days[Math.floor(days.length * split)];
+    const inR = { to: days[Math.floor(days.length * split) - 1] }, outR = { from: cut };
+    const list = combos(cfg.strategy), results = [];
+    const prepFor = (params) => cfg.strategy === "trend" ? prepare(bars, { params }) : base;   // only the trend algo's indicators depend on the settings
+    for (let i = 0; i < list.length; i++) {
+      const params = Object.assign({}, cfg.params, list[i]), c = Object.assign({}, cfg, { params }), P = prepFor(params);
+      const ins = backtest(bars, c, vixPrev, inR, P), out = backtest(bars, c, vixPrev, outR, P);
+      results.push({ params: list[i], full: params, ins: ins.stats, out: out.stats, inScore: ins.stats.trades >= 20 ? score(ins.stats) : -Infinity, outRun: out, inRun: ins });
+      if (opts.onProgress) opts.onProgress(i + 1, list.length);
+      if (opts.yield) await opts.yield();
+    }
+    results.sort((a, b) => b.inScore - a.inScore);
+    const best = results[0];
+    const dflt = (() => { const P = prepFor(cfg.params); return { ins: backtest(bars, cfg, vixPrev, inR, P).stats, out: backtest(bars, cfg, vixPrev, outR, P).stats }; })();
+    const perDay = (st) => st.days ? st.total / st.days : 0;
+    const top = results.slice(0, 5), topGreen = top.filter((r) => r.out.total > 0).length;
+    let verdict, tone;
+    if (best.ins.total <= 0) { verdict = "FAILED — no setting made money even in the tuning period. There is no edge here to verify."; tone = "bad"; }
+    else if (best.out.total <= 0) { verdict = "FAILED — the best settings lost money on the unseen period. The backtest profit was curve-fitting."; tone = "bad"; }
+    else if (perDay(best.out) < 0.5 * perDay(best.ins)) { verdict = "WEAKENED — still profitable on unseen data, but earned less than half as much per day as in the tuning period."; tone = "warn"; }
+    else { verdict = "HOLDS UP — on unseen data it earned at least half as much per day as in the tuning period."; tone = "good"; }
+    if (tone !== "bad" && topGreen < 3) { verdict += " But only " + topGreen + " of the top 5 settings stayed profitable — fragile."; tone = "warn"; }
+    const yrsOut = best.out.days / 248, capital = +cfg.capital || 200000;
+    return { cfg, split, inFrom: days[0], inTo: inR.to, outFrom: cut, outTo: days[days.length - 1], tested: list.length, best, top, topGreen, dflt, verdict, tone,
+      outCagr: yrsOut > 0.25 && capital + best.out.total > 0 ? (Math.pow((capital + best.out.total) / capital, 1 / yrsOut) - 1) * 100 : null,
+      inPerDay: perDay(best.ins), outPerDay: perDay(best.out) };
+  }
+
   // ------------------------------------------------------------ paper trading (one live day)
   // bars: recent candles including today (a few days, so the indicators are warm). Only completed candles are used.
   function paperDay(bars, cfg, vixPrevClose, nowMs) {
@@ -302,7 +353,7 @@
     return Object.assign(r, { date: today, lastBar: last ? clock(last.min + P.interval) : null, spot: last ? last.c : null });
   }
 
-  const api = { INSTR, STRATS, stamp, hm, clock, bs, ncdf, ema, supertrend, vwap, charges, expiryFor, years, instrument, stockStep, prepare, runDay, backtest, paperDay };
+  const api = { INSTR, STRATS, stamp, hm, clock, bs, ncdf, ema, supertrend, vwap, charges, expiryFor, years, instrument, stockStep, prepare, runDay, backtest, paperDay, optimise, combos, GRID };
   root.SRKAlgo = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

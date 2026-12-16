@@ -102,8 +102,8 @@
   // ------------------------------------------------------------ strategies
   const STRATS = {
     straddle: { label: "9:20 short straddle", short: true,
-      defaults: { entryTime: "09:20", slPct: 25, exitTime: "15:15", slToCost: true },
-      help: "Sells the ATM call and put at the entry time. Each leg has its own stop-loss (% above its sell price). Optional: when one leg is stopped, move the other leg's stop to its cost." },
+      defaults: { entryTime: "09:20", slPct: 25, exitTime: "15:15", slToCost: true, combinedSl: false },
+      help: "Sells the ATM call and put at the entry time. Each leg has its own stop-loss (% above its sell price). Optional: when one leg is stopped, move the other leg's stop to its cost. Or tick the combined stop-loss: both legs exit together only when call + put together are worth the stop-loss % more than you sold them for — a move that reverses no longer stops out both legs." },
     orb: { label: "Opening range breakout",
       defaults: { orMinutes: 15, slPct: 30, tgtPct: 60, lastEntry: "14:30", exitTime: "15:15", maxTrades: 1 },
       help: "Marks the high and low of the first minutes. A candle closing above the high buys the ATM call; below the low buys the ATM put. Stop and target are % of the premium paid." },
@@ -176,6 +176,7 @@
           tgt: l.side === "BUY" && s.tgtPct ? r05(px * (1 + s.tgtPct / 100)) : null, exit: null };
       }) };
       if (entryAi) pos.ai = entryAi.map((x) => Math.round(x * 100));
+      if (cfg.strategy === "straddle" && s.combinedSl) pos.comboStop = r05(pos.legs.reduce((a, l) => a + l.model, 0) * (1 + s.slPct / 100));
       count++;
     }
     function closeLeg(l, px, min, reason) {
@@ -197,6 +198,20 @@
     // stops and targets inside one candle — the worse price is assumed to come first
     function manage(b) {
       const t = end(b);
+      if (pos.comboStop) {
+        // combined stop: the straddle's value is highest at one of the candle's extremes — check both
+        let worst = null;
+        for (const spot of [b.h, b.l]) {
+          const px = pos.legs.map((l) => (l.exit == null ? prem(l.type, spot, l.strike, t) : 0));
+          const sum = px.reduce((a, v) => a + v, 0);
+          if (!worst || sum > worst.sum) worst = { sum, px };
+        }
+        if (worst.sum >= pos.comboStop) {
+          const k = pos.comboStop / worst.sum;   // exit at the stop level, split between the legs as at that moment
+          pos.legs.forEach((l, j) => { if (l.exit == null) closeLeg(l, Math.max(0.05, worst.px[j] * k), t, "Combined stop-loss"); });
+        }
+        return;
+      }
       for (const l of pos.legs) {
         if (l.exit != null) continue;
         const hiSpot = l.type === "CE" ? b.h : b.l, loSpot = l.type === "CE" ? b.l : b.h;
@@ -310,13 +325,15 @@
   // Tune the settings on the first part of the history (in-sample), then run the winner, untouched,
   // on the later part it has never seen (out-of-sample). Only out-of-sample results count.
   const GRID = {
-    straddle: { entryTime: ["09:20", "09:30", "09:45"], slPct: [20, 25, 30, 40], slToCost: [true, false] },
+    straddle: { entryTime: ["09:20", "09:30", "09:45"], slPct: [20, 25, 30, 40], slToCost: [true, false], combinedSl: [false, true] },
     orb: { orMinutes: [15, 30], slPct: [25, 35, 50], tgtPct: [50, 80, 120] },
     trend: { emas: [[9, 21], [5, 13], [13, 34]], stMult: [2, 3], slPct: [25, 40], tgtPct: [60, 100] },
   };
   function combos(strategy) {
     const g = GRID[strategy]; let out = [{}];
     for (const k of Object.keys(g)) out = out.flatMap((o) => g[k].map((v) => Object.assign({}, o, k === "emas" ? { fast: v[0], slow: v[1] } : { [k]: v })));
+    // "stop to cost" means nothing with a combined stop — test that case once, not twice
+    if (strategy === "straddle") out = out.filter((o) => !(o.combinedSl && o.slToCost)).map((o) => (o.combinedSl ? Object.assign({}, o, { slToCost: false }) : o));
     return out;
   }
   const score = (st) => st.total - 0.5 * st.maxDD;   // reward profit, punish deep drawdowns

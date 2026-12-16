@@ -9,7 +9,7 @@
     get(k, d) { try { const v = localStorage.getItem("srk.algo." + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem("srk.algo." + k, JSON.stringify(v)); } catch (e) { /* storage full */ } },
   };
-  const LABEL = { entryTime: "Entry time", slPct: "Stop-loss (% of premium)", exitTime: "Exit time", slToCost: "When one leg is stopped, move the other leg's stop to cost",
+  const LABEL = { entryTime: "Entry time", slPct: "Stop-loss (% of premium)", exitTime: "Exit time", slToCost: "When one leg is stopped, move the other leg's stop to cost", combinedSl: "One stop-loss on the combined premium (both legs exit together; ignores stop to cost)",
     orMinutes: "Opening range (minutes)", tgtPct: "Target (% of premium)", lastEntry: "No new entry after", maxTrades: "Max trades a day",
     fast: "Fast EMA", slow: "Slow EMA", stPeriod: "Supertrend period", stMult: "Supertrend multiplier", startTime: "First entry from" };
   const PERIODS = { d60: ["Last 60 days", 60], y1: ["1 year", 365], y2: ["2 years", 730], y3: ["3 years", 1095] };
@@ -213,8 +213,8 @@
       t.legs.map((l) => l.side + " " + l.strike + l.type + " " + l.entry + "->" + l.exit + " " + l.reason).join(" | "), t.gross, t.charges, t.pnl].map((x) => '"' + String(x).replace(/"/g, "'") + '"').join(",")).join("\n"));
   }
   // ------------------------------------------------------------ optimise + verify result
-  const PLABEL = Object.assign({}, LABEL, { slToCost: "Stop to cost", entryTime: "Entry", orMinutes: "Range min", stMult: "ST mult" });
-  const fmtParams = (p) => Object.keys(p).map((k) => (PLABEL[k] || k).replace(/ \(.*\)/, "") + ": " + (typeof p[k] === "boolean" ? (p[k] ? "yes" : "no") : p[k] + (/Pct$/.test(k) ? "%" : ""))).join(" · ");
+  const PLABEL = Object.assign({}, LABEL, { slToCost: "Stop to cost", combinedSl: "Combined stop", entryTime: "Entry", orMinutes: "Range min", stMult: "ST mult" });
+  const fmtParams = (p) => Object.keys(p).filter((k) => !(k === "slToCost" && p.combinedSl)).map((k) => (PLABEL[k] || k).replace(/ \(.*\)/, "") + ": " + (typeof p[k] === "boolean" ? (p[k] ? "yes" : "no") : p[k] + (/Pct$/.test(k) ? "%" : ""))).join(" · ");
   function showOpt(el) {
     const o = lastOpt, e = o.cfg, b = o.best;
     const col = o.tone === "good" ? "up" : o.tone === "bad" ? "down" : "warn";

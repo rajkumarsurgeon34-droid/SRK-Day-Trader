@@ -80,3 +80,34 @@ console.log("algo tests passed");
   console.log("optimise orb:", o.verdict.split(" —")[0], "| in ₹" + o.best.ins.total, "out ₹" + o.best.out.total);
   console.log("optimise tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// ---- straddle: combined-premium stop-loss
+(function () {
+  // a spike up at the open that fully reverses by 11:45, then flat
+  function day(amp) {
+    const d0 = Date.parse("2026-12-08T09:15:00+05:30"), bars = [];
+    const path = (i) => i < 15 ? 25000 * (1 + amp * i / 15) : i < 30 ? 25000 * (1 + amp * (30 - i) / 15) : 25000 + 5 * Math.sin(i);
+    for (let k = -2; k <= 0; k++) for (let i = 0; i < 75; i++) {   // two quiet days first, for the volatility estimate
+      const c = k < 0 ? 25000 + 10 * Math.sin(i) : path(i), o = k < 0 ? 25000 : (i ? path(i - 1) : 25000);
+      bars.push({ t: d0 + k * 864e5 + i * 3e5, o, h: Math.max(o, c) + 2, l: Math.min(o, c) - 2, c, v: 0 });
+    }
+    const base = { inst: "NIFTY", strategy: "straddle", lots: 1, capital: 200000, slipPct: 0, brokerage: 0 };
+    const run = (params) => A.backtest(bars, Object.assign({}, base, { params: Object.assign({}, A.STRATS.straddle.defaults, params) }), null, { from: "2026-12-08", to: "2026-12-08" }).trades[0];
+    return { leg: run({ slPct: 25, slToCost: false, combinedSl: false }), comb: run({ slPct: 25, combinedSl: true }) };
+  }
+  // small spike: per-leg stops the call, combined rides it out and wins more
+  const a = day(0.002);
+  assert.strictEqual(a.leg.legs[0].reason, "Stop-loss");
+  assert(a.comb.legs.every((l) => l.reason === "Exit time") && a.comb.pnl > a.leg.pnl, "small spike: combined holds and does better");
+  // big spike: combined stop fires (both legs together, at the stop level); per-leg keeps the decaying put and does better
+  const b = day(0.005);
+  assert(b.comb.legs.every((l) => l.reason === "Combined stop-loss" && l.exitMin === b.comb.legs[0].exitMin), "combined: both legs exit together");
+  const sold = b.comb.legs.reduce((x, l) => x + l.model, 0), back = b.comb.legs.reduce((x, l) => x + l.exit, 0);
+  assert(Math.abs(back - sold * 1.25) < 1, "combined exit at the stop level: " + back + " vs " + sold * 1.25);
+  assert(b.leg.pnl > b.comb.pnl, "big spike that reverses: per-leg does better");
+  // optimise grid: combined stop is tested, and never paired with stop-to-cost
+  const grid = A.combos("straddle");
+  assert.strictEqual(grid.length, 36, "24 per-leg + 12 combined settings");
+  assert(grid.every((g) => !(g.combinedSl && g.slToCost)));
+  console.log("combined stop tests passed — small spike: per-leg ₹" + a.leg.pnl + " vs combined ₹" + a.comb.pnl + "; big spike: per-leg ₹" + b.leg.pnl + " vs combined ₹" + b.comb.pnl);
+})();

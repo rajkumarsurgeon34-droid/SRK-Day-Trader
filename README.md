@@ -2,7 +2,7 @@
 
 **One Indian-market trading app for Android and Windows 11** — by Dr. M. Rajkumar, ShazVerse Technologies.
 
-Version 1.2 adds the **Algo lab** (backtest + paper trading). Version 1.1 merged three SRK projects into SRK Day Trader:
+Version 1.3 adds the **LSTM AI signal** (Algo lab filter). Version 1.2 added the **Algo lab** (backtest + paper trading). Version 1.1 merged three SRK projects into SRK Day Trader:
 
 | Section | From | What it does |
 | --- | --- | --- |
@@ -54,6 +54,19 @@ Strategy → backtest → paper trade, the same path as building an algo by hand
 - **Paper trading:** start any tested algo; during market hours the app checks it every minute on live candles, records entries and exits, notifies you, and for Nifty / Bank Nifty also notes the real option LTP from the live chain. A "Ready for real money?" checklist tracks 40+ paper days. The app must be open (or in the background) for paper trading to run.
 - **Honest limits:** option premiums in backtests are modelled with Black-Scholes from the previous day's India VIX (prices of expired contracts are not free). Slippage and all F&O charges are included. No real orders are ever placed.
 
+## LSTM AI signal (More → Algo lab) — new in 1.3
+
+A small LSTM neural network that reads the last 2 hours of 5-minute candles and gives the odds that the **next 15 minutes** are down / sideways / up.
+
+- **Trained every weekday at 7:47 AM** by GitHub Actions (`.github/workflows/ai-model.yml`, code in `ml/`): Nifty 50, Bank Nifty, Sensex and the Nifty 50 stocks. A candle archive is kept on the `ai-model` release, so the training history grows past Yahoo's 60-day limit.
+- **Honest test built in:** days are split in time order — oldest 70% train, next 15% stop training, newest 15% are a test the model never saw. The model must beat "always give the most common answer", be right on more than 52% of its confident calls and show an edge above costs, or it is marked **weak** and the app will not use it.
+- **Runs on the phone / PC** in plain JavaScript (`www/js/ai.js`) — no extra library, works offline once downloaded. `tests/ai.test.js` checks that the app computes exactly the same features and probabilities as the Python training code.
+- **AI filter in the Algo lab:** ORB and trend buys are taken only when the AI calls that direction with your chosen confidence (default 45%); the 9:20 short straddle is skipped on days the AI expects a big move. The backtest shows **AI on vs AI off**, and separately on the days after the model's training data — the only fair comparison.
+- **Live scorecard:** during market hours the app logs a call for each index every 5 minutes and scores it 15 minutes later. If it is right on fewer than 50% of its last 40+ confident calls, the AI filter **switches itself off**. Also off if the model is more than 14 days old.
+- **AI signal card** shows the current odds for Nifty, Bank Nifty and Sensex, plus the model's report card.
+
+> Markets are close to random over 15 minutes. Expect a small edge at best, and only trust what paper trading shows.
+
 ## Strategy advisor and position watch (Options → Advisor / Positions)
 
 - **Advisor** — pick Nifty / Bank Nifty / Fin Nifty / Midcap Nifty and a view (or *Auto* from the option chain). It suggests 2–3 strategies for that view and the current IV, with strikes placed around support/resistance and the expected move, live premiums, max profit/loss, breakevens, chance of profit and an exit plan (target + stop).
@@ -71,7 +84,8 @@ Free and keyless: Yahoo Finance (`.NS` symbols; prices may be a few minutes dela
 
 ```bash
 npm install
-npm test                      # day-trade, scalp and SRK Trading engine tests
+npm test                      # day-trade, scalp, SRK Trading, algo and AI tests
+python ml/train_lstm.py --synthetic --out out   # offline check of the AI training pipeline
 cp -r www android/app/src/main/assets/www && cd android && gradle assembleRelease
 npm run dist:win              # on Windows: installer in dist/
 ```

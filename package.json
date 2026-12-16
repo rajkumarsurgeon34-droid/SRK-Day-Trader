@@ -1,14 +1,14 @@
 {
   "name": "srk-daytrader",
   "productName": "SRK Day Trader",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "SRK Day Trader \u2014 NSE intraday desk: day trades, index-option scalping (ScalpDesk) and the SRK Trading skills, with live Angel One / HDFC data. By ShazVerse Technologies.",
   "author": "Dr. M. Rajkumar <contact@shazverse.com>",
   "license": "MIT",
   "main": "electron/main.js",
   "private": true,
   "scripts": {
-    "test": "node tests/core.test.js && node tests/scalp.test.js && node --test tests/st/logic.test.mjs && node tests/algo.test.js",
+    "test": "node tests/core.test.js && node tests/scalp.test.js && node --test tests/st/logic.test.mjs && node tests/algo.test.js && node tests/ai.test.js",
     "desktop": "electron .",
     "dist:win": "electron-builder --win --publish never"
   },

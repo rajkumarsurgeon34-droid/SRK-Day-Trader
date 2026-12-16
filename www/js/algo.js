@@ -11,6 +11,8 @@
 (function (root) {
   "use strict";
   const IST = 19800000, OPEN = 555;   // 09:15 in minutes
+  // optional LSTM AI signal (www/js/ai.js) — used only when cfg.aiFilter is on and a model is passed in
+  const AIM = root.SRKAI || (typeof require !== "undefined" ? (() => { try { return require("./ai.js"); } catch (e) { return null; } })() : null);
 
   const stamp = (t) => { const d = new Date(t + IST); return { date: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
   const hm = (s) => { const m = /^(\d{1,2}):(\d{2})/.exec(s || ""); return m ? +m[1] * 60 + +m[2] : null; };
@@ -133,7 +135,8 @@
     });
     const byDay = {};
     B.forEach((b, i) => { (byDay[b.date] = byDay[b.date] || []).push(i); });
-    return { B, interval, ind, dayList, byDay, hv };
+    const aiAt = opts.ai && AIM && opts.ai.interval === interval ? AIM.predictor(opts.ai, B) : null;
+    return { B, interval, ind, dayList, byDay, hv, aiAt, aiModel: aiAt ? opts.ai : null };
   }
 
   // volatility for one day: yesterday's India VIX close (no look-ahead), else the stock's own 20-day vol × 1.1
@@ -151,7 +154,16 @@
     const qty = Math.max(1, +cfg.lots || 1) * ins.lot, slip = (+cfg.slipPct || 0) / 100;
     const prem = (type, spot, K, min) => bs(type, spot, K, years(date, min, exp), iv);
     const trades = [], open = [];
-    let pos = null, count = 0;
+    let pos = null, count = 0, aiSkipped = 0, aiVetoDay = false, entryAi = null;
+    // AI filter: a buy needs the model to agree on direction; the short straddle is skipped when it expects a big move
+    const aiAt = cfg.aiFilter && P.aiAt ? P.aiAt : null, aiConf = (cfg.aiConf == null || cfg.aiConf === "" ? 45 : +cfg.aiConf) / 100;
+    const aiAgrees = (i, want) => {
+      if (!aiAt) return true;
+      const p = aiAt(i); entryAi = p;
+      const ok = p && (want === "up" ? p[2] >= aiConf && p[2] > p[0] : want === "down" ? p[0] >= aiConf && p[0] > p[2] : !(p[0] >= aiConf || p[2] >= aiConf));   // no opinion yet (first 2 hours of data) = no trade
+      if (!ok) aiSkipped++;
+      return ok;
+    };
     const end = (b) => b.min + P.interval;   // a candle is acted on when it closes
     const exitT = hm(s.exitTime) || 915, lastE = hm(s.lastEntry) || 870;
 
@@ -163,6 +175,7 @@
           sl: l.side === "SELL" ? r05(px * (1 + s.slPct / 100)) : r05(px * (1 - s.slPct / 100)),
           tgt: l.side === "BUY" && s.tgtPct ? r05(px * (1 + s.tgtPct / 100)) : null, exit: null };
       }) };
+      if (entryAi) pos.ai = entryAi.map((x) => Math.round(x * 100));
       count++;
     }
     function closeLeg(l, px, min, reason) {
@@ -177,7 +190,7 @@
         cost += charges(qty, l.side === "SELL" ? l.exit : l.entry, l.side === "SELL" ? l.entry : l.exit, cfg.brokerage);
       });
       trades.push({ id: date + "-" + cfg.strategy + "-" + count, date, strategy: cfg.strategy, tag: pos.tag, entryMin: pos.entryMin,
-        exitMin: Math.max.apply(null, pos.legs.map((l) => l.exitMin)), spot: pos.spot, expiry: exp, qty, legs: pos.legs,
+        exitMin: Math.max.apply(null, pos.legs.map((l) => l.exitMin)), spot: pos.spot, expiry: exp, qty, legs: pos.legs, ai: pos.ai || null,
         gross: Math.round(gross * 100) / 100, charges: Math.round(cost * 100) / 100, pnl: Math.round((gross - cost) * 100) / 100 });
       pos = null;
     }
@@ -217,22 +230,24 @@
       if (t >= exitT) continue;
       const atm = Math.round(b.c / step) * step;
       if (cfg.strategy === "straddle") {
-        if (!pos && !count && t >= (hm(s.entryTime) || 560))
+        if (!pos && !count && !aiVetoDay && t >= (hm(s.entryTime) || 560)) {
+          if (!aiAgrees(i, "calm")) { aiVetoDay = true; continue; }
           openLegs([{ type: "CE", strike: atm, side: "SELL" }, { type: "PE", strike: atm, side: "SELL" }], b, "Straddle " + atm);
+        }
       } else if (cfg.strategy === "orb") {
         if (b.min < orEnd) { orHi = Math.max(orHi, b.h); orLo = Math.min(orLo, b.l); continue; }
         if (pos || count >= (+s.maxTrades || 1) || t > lastE || !isFinite(orHi)) continue;
         const pc = k ? B[idx[k - 1]].c : b.o, fresh = (pc <= orHi && pc >= orLo) || k === 0 || B[idx[k - 1]].min < orEnd;
-        if (b.c > orHi && fresh) openLegs([{ type: "CE", strike: atm, side: "BUY" }], b, "ORB up " + atm + " CE");
-        else if (b.c < orLo && fresh) openLegs([{ type: "PE", strike: atm, side: "BUY" }], b, "ORB down " + atm + " PE");
+        if (b.c > orHi && fresh) { if (aiAgrees(i, "up")) openLegs([{ type: "CE", strike: atm, side: "BUY" }], b, "ORB up " + atm + " CE"); }
+        else if (b.c < orLo && fresh && aiAgrees(i, "down")) openLegs([{ type: "PE", strike: atm, side: "BUY" }], b, "ORB down " + atm + " PE");
       } else if (cfg.strategy === "trend") {
         if (pos || count >= (+s.maxTrades || 2) || t < (hm(s.startTime) || 570) || t > lastE || i < 1) continue;
         const up = b.c > I.vwap[i] && I.emaF[i] > I.emaS[i] && I.stDir[i] === 1;
         const dn = b.c < I.vwap[i] && I.emaF[i] < I.emaS[i] && I.stDir[i] === -1;
         const turnUp = I.stDir[i - 1] === -1 || I.emaF[i - 1] <= I.emaS[i - 1] || B[i - 1].c <= I.vwap[i - 1];
         const turnDn = I.stDir[i - 1] === 1 || I.emaF[i - 1] >= I.emaS[i - 1] || B[i - 1].c >= I.vwap[i - 1];
-        if (up && turnUp) openLegs([{ type: "CE", strike: atm, side: "BUY" }], b, "Trend up " + atm + " CE");
-        else if (dn && turnDn) openLegs([{ type: "PE", strike: atm, side: "BUY" }], b, "Trend down " + atm + " PE");
+        if (up && turnUp) { if (aiAgrees(i, "up")) openLegs([{ type: "CE", strike: atm, side: "BUY" }], b, "Trend up " + atm + " CE"); }
+        else if (dn && turnDn && aiAgrees(i, "down")) openLegs([{ type: "PE", strike: atm, side: "BUY" }], b, "Trend down " + atm + " PE");
       }
     }
     if (pos) {   // day not finished (live paper trading) — mark open legs at the last candle
@@ -240,28 +255,30 @@
       if (ctx.complete) exitAll(b, "Data ended");
       else open.push({ tag: pos.tag, entryMin: pos.entryMin, qty, expiry: exp, legs: pos.legs.map((l) => Object.assign({}, l, { ltp: r05(prem(l.type, b.c, l.strike, end(b))) })) });
     }
-    return { trades, open };
+    return { trades, open, aiSkipped };
   }
 
   // ------------------------------------------------------------ backtest
   // range (optional): { from, to } ISO dates — test only those days; candles before them still warm the indicators
-  function backtest(bars, cfg, vixPrev, range, P0) {
+  // ai (optional): LSTM model for cfg.aiFilter
+  function backtest(bars, cfg, vixPrev, range, P0, ai) {
     const ins = instrument(cfg);
-    const P = P0 || prepare(bars, { params: cfg.params });
+    const P = P0 || prepare(bars, { params: cfg.params, ai });
     if (!P.dayList.length) throw new Error("No candles to test on");
     const capital = +cfg.capital || 200000;
     const trades = [], daily = [];
-    let eq = 0, peak = 0, maxDD = 0;
+    let eq = 0, peak = 0, maxDD = 0, aiSkipped = 0;
     const days = P.dayList.filter((d, i) => !(i === 0 && cfg.strategy === "trend") && (!range || ((!range.from || d >= range.from) && (!range.to || d <= range.to))));
     if (!days.length) throw new Error("No trading days in that range");
     days.forEach((d) => {
       const r = runDay(P, d, cfg, { ins, iv: ivFor(d, P, ins, vixPrev), complete: true });
       const dp = r.trades.reduce((a, t) => a + t.pnl, 0);
-      trades.push.apply(trades, r.trades);
+      trades.push.apply(trades, r.trades); aiSkipped += r.aiSkipped;
       eq += dp; peak = Math.max(peak, eq); maxDD = Math.max(maxDD, peak - eq);
       daily.push({ date: d, pnl: Math.round(dp * 100) / 100, equity: Math.round(eq * 100) / 100 });
     });
-    return { cfg, ins, interval: P.interval, from: days[0], to: days[days.length - 1], trades, daily, stats: stats(trades, daily, capital, maxDD) };
+    return { cfg, ins, interval: P.interval, from: days[0], to: days[days.length - 1], trades, daily, stats: stats(trades, daily, capital, maxDD),
+      ai: cfg.aiFilter && P.aiAt ? { skipped: aiSkipped, trainedAt: P.aiModel.trainedAt } : null };
   }
 
   function stats(trades, daily, capital, maxDD) {
@@ -340,9 +357,9 @@
 
   // ------------------------------------------------------------ paper trading (one live day)
   // bars: recent candles including today (a few days, so the indicators are warm). Only completed candles are used.
-  function paperDay(bars, cfg, vixPrevClose, nowMs) {
+  function paperDay(bars, cfg, vixPrevClose, nowMs, ai) {
     const ins = instrument(cfg), now = nowMs || Date.now(), today = stamp(now).date;
-    const P = prepare(bars, { params: cfg.params });
+    const P = prepare(bars, { params: cfg.params, ai: cfg.aiFilter ? ai : null });
     const nowMin = stamp(now).min;
     // drop the candle that is still forming
     const idx = (P.byDay[today] || []).filter((i) => P.B[i].min + P.interval <= nowMin);
@@ -350,7 +367,7 @@
     const vix = vixPrevClose ? { [today]: vixPrevClose } : null;
     const r = runDay(P, today, cfg, { ins, iv: ivFor(today, P, ins, vix), complete: false });
     const last = idx.length ? P.B[idx[idx.length - 1]] : null;
-    return Object.assign(r, { date: today, lastBar: last ? clock(last.min + P.interval) : null, spot: last ? last.c : null });
+    return Object.assign(r, { aiUsed: !!(cfg.aiFilter && P.aiAt), date: today, lastBar: last ? clock(last.min + P.interval) : null, spot: last ? last.c : null });
   }
 
   const api = { INSTR, STRATS, stamp, hm, clock, bs, ncdf, ema, supertrend, vwap, charges, expiryFor, years, instrument, stockStep, prepare, runDay, backtest, paperDay, optimise, combos, GRID };

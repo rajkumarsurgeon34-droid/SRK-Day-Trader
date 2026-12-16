@@ -9,3 +9,8 @@ android/app/src/main/assets/www/
 android/.gradle/
 android/app/build/
 android/build/
+
+# AI model training output
+out/
+prev/
+__pycache__/

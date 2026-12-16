@@ -2,7 +2,7 @@
    Paper trading only: this screen never sends an order to any broker. */
 (function () {
   "use strict";
-  const A = window.SRKApp, AL = window.SRKAlgo, C = window.SRKCore, D = window.SRKData;
+  const A = window.SRKApp, AL = window.SRKAlgo, C = window.SRKCore, D = window.SRKData, AI = window.SRKAI;
   const { esc, inr, pct, cls } = A;
   const $ = (s, el) => (el || document).querySelector(s);
   const S = {
@@ -14,7 +14,7 @@
     fast: "Fast EMA", slow: "Slow EMA", stPeriod: "Supertrend period", stMult: "Supertrend multiplier", startTime: "First entry from" };
   const PERIODS = { d60: ["Last 60 days", 60], y1: ["1 year", 365], y2: ["2 years", 730], y3: ["3 years", 1095] };
 
-  let cfg = Object.assign({ inst: "NIFTY", stock: "RELIANCE", strategy: "straddle", lots: 1, capital: 200000, slipPct: 1, brokerage: 20, period: "d60", lotSize: "", strikeStep: "", params: {} }, S.get("cfg", {}));
+  let cfg = Object.assign({ inst: "NIFTY", stock: "RELIANCE", strategy: "straddle", lots: 1, capital: 200000, slipPct: 1, brokerage: 20, period: "d60", lotSize: "", strikeStep: "", aiFilter: false, aiConf: 45, params: {} }, S.get("cfg", {}));
   const saveCfg = () => S.set("cfg", cfg);
   let last = null, lastOpt = null, busy = false;
 
@@ -23,7 +23,7 @@
     c = c || cfg;
     const isIdx = !!AL.INSTR[c.inst];
     return { inst: isIdx ? c.inst : String(c.stock || "").trim().toUpperCase(), strategy: c.strategy, lots: +c.lots || 1, capital: +c.capital || 200000,
-      slipPct: +c.slipPct || 0, brokerage: +c.brokerage, lotSize: c.lotSize ? +c.lotSize : (isIdx ? "" : 0), strikeStep: +c.strikeStep || 0,
+      slipPct: +c.slipPct || 0, brokerage: +c.brokerage, aiFilter: !!c.aiFilter, aiConf: c.aiConf === "" || c.aiConf == null ? 45 : +c.aiConf, lotSize: c.lotSize ? +c.lotSize : (isIdx ? "" : 0), strikeStep: +c.strikeStep || 0,
       params: Object.assign({}, AL.STRATS[c.strategy].defaults, (c.params || {})[c.strategy] || {}) };
   }
   const instLabel = (e) => AL.INSTR[e.inst] ? AL.INSTR[e.inst].label : e.inst;
@@ -73,6 +73,12 @@
         <div class="row">${Object.keys(st.defaults).filter((k) => typeof st.defaults[k] !== "boolean").map((k) => `<div><label>${esc(LABEL[k] || k)}</label>
           <input data-ap="${k}" type="${typeof st.defaults[k] === "string" ? "time" : "number"}" value="${esc(p[k])}"></div>`).join("")}</div>
         ${Object.keys(st.defaults).filter((k) => typeof st.defaults[k] === "boolean").map((k) => `<label class="chk"><input type="checkbox" data-ap="${k}" ${p[k] ? "checked" : ""}> ${esc(LABEL[k])}</label>`).join("")}
+        <div class="aibox">
+          <label class="chk"><input type="checkbox" id="aAi" ${cfg.aiFilter ? "checked" : ""}> <b>AI filter (LSTM)</b> — only take a signal when the AI agrees</label>
+          <div class="row"><div><label>AI confidence needed (%)</label><input id="aAiConf" type="number" min="34" max="90" value="${esc(cfg.aiConf)}"></div></div>
+          <p class="small muted">Buys (ORB, trend) need the AI to call that direction for the next 15 minutes with at least this confidence. The short straddle is skipped on days the AI expects a big move at entry time.</p>
+          <div id="aAiStat" class="small"></div>
+        </div>
         <div class="row">
           <div><label>Lots</label><input id="aLots" type="number" min="1" value="${esc(cfg.lots)}"></div>
           <div><label>Capital ₹ (for return %)</label><input id="aCap" type="number" value="${esc(cfg.capital)}"></div>
@@ -86,6 +92,8 @@
         <div id="aProg" class="muted small" style="margin-top:8px"></div>
       </div>
       <div id="aRes"></div>
+      <h2>AI signal <span class="tag">LSTM · next 15 min</span></h2>
+      <div class="card" id="aAiCard"></div>
       <h2>Paper trading</h2>
       <div id="aBots" class="list"></div>
       <div class="note small">Signals use real index or stock candles. In backtests, option premiums are <b>modelled</b> (Black-Scholes with the previous day's India VIX), because prices of expired option contracts are not free to get. Real premiums have a volatility smile and jump around on news, so real results will differ. Slippage and all F&amp;O charges are included. A good backtest does not mean future profit. Not investment advice.</div>`;
@@ -96,6 +104,7 @@
         pp[k] = i.type === "checkbox" ? i.checked : i.type === "time" ? i.value : +i.value;
       });
       cfg.lots = Math.max(1, +$("#aLots", v).value || 1); cfg.capital = +$("#aCap", v).value || 200000;
+      cfg.aiFilter = $("#aAi", v).checked; cfg.aiConf = Math.max(34, Math.min(90, +$("#aAiConf", v).value || 45));
       cfg.slipPct = +$("#aSlip", v).value || 0; cfg.brokerage = $("#aBrk", v).value === "" ? 20 : +$("#aBrk", v).value;
       if ($("#aStock", v)) { cfg.stock = $("#aStock", v).value.trim().toUpperCase(); cfg.lotSize = $("#aLot", v).value; cfg.strikeStep = $("#aStep", v).value; }
       saveCfg();
@@ -115,7 +124,22 @@
         const data = await loadBars(ec, PERIODS[cfg.period][1], (a, b) => (prog.textContent = "Loading candles from Angel One… " + a + " / " + b));
         prog.textContent = "Testing " + data.bars.length.toLocaleString("en-IN") + " candles…";
         await new Promise((r) => setTimeout(r, 30));
-        last = Object.assign(AL.backtest(data.bars, ec, vix), { source: data.source, vix: !!vix, at: Date.now() });
+        let model = null, aiNote = "";
+        if (ec.aiFilter) {
+          await AI.load().catch(() => null);
+          const stt = AI.status();
+          if (stt.ok) model = stt.model; else aiNote = "AI filter not used — " + stt.why;
+        }
+        const P = AL.prepare(data.bars, { params: ec.params, ai: model });
+        last = Object.assign(AL.backtest(data.bars, ec, vix, null, P), { source: data.source, vix: !!vix, at: Date.now(), aiNote });
+        if (model) {   // same candles, same settings, filter off — plus the days the model never trained on
+          const off = Object.assign({}, ec, { aiFilter: false });
+          const unseen = { from: model.data.valFrom || model.data.testFrom };
+          const safe = (f) => { try { return f(); } catch (e) { return null; } };
+          last.aiCmp = { model, unseenFrom: unseen.from,
+            full: { on: last.stats, off: AL.backtest(data.bars, off, vix, null, P).stats },
+            unseen: { on: safe(() => AL.backtest(data.bars, ec, vix, unseen, P).stats), off: safe(() => AL.backtest(data.bars, off, vix, unseen, P).stats) } };
+        }
         prog.textContent = "";
         showResult($("#aRes", v));
       } catch (err) { prog.innerHTML = `<span class="down">${esc(err.message || err)}</span>`; }
@@ -147,6 +171,8 @@
     };
     if (lastOpt && lastOpt.cfg.strategy === cfg.strategy) showOpt($("#aRes", v)); else if (last) showResult($("#aRes", v));
     paintBots($("#aBots", v));
+    paintAi(v);
+    if (!AI.cached()) AI.load().then(() => A.current() === "algo" && paintAi(document)).catch(() => {});
   };
 
   // ------------------------------------------------------------ backtest result
@@ -169,6 +195,7 @@
         <div class="stat"><span>Charges paid</span><b>${inr(s.charges, 0)}</b></div>
         <div class="stat"><span>Best / worst day</span><b><span class="up">${inr(s.bestDay && s.bestDay.pnl, 0)}</span> / <span class="down">${inr(s.worstDay && s.worstDay.pnl, 0)}</span></b></div>
       </div>
+      ${r.aiNote ? `<div class="note small">${esc(r.aiNote)}</div>` : ""}${aiCompareHtml(r)}
       <h3>Is it real or luck?</h3>
       ${check(s.trades >= 100, "Enough trades (" + s.trades + ")", "Under 100 trades — too few to trust. Test a longer period.")}
       ${check(s.firstHalf > 0 && s.secondHalf > 0, "Profitable in both halves (" + inr(s.firstHalf, 0) + " · " + inr(s.secondHalf, 0) + ")", (s.firstHalf > 0 || s.secondHalf > 0 ? "Only one half made money" : "Neither half made money") + " (" + inr(s.firstHalf, 0) + " · " + inr(s.secondHalf, 0) + ") — no steady edge.")}
@@ -224,6 +251,86 @@
     $("#aUse", el).onclick = () => { cfg.params[e.strategy] = Object.assign({}, b.full); saveCfg(); lastOpt = null; A.toast("Best settings filled in"); A.render(); };
   }
   const n2 = (x) => (x == null ? "—" : Number(x).toFixed(2));
+
+  // ------------------------------------------------------------ AI filter: with vs without
+  function aiCompareHtml(r) {
+    const c = r.aiCmp; if (!c) return "";
+    const pf = (x) => isFinite(x) ? x.toFixed(2) : "∞";
+    const col = (st) => st ? [`<b class="${cls(st.total)}">${inr(st.total, 0)}</b>`, st.trades, st.winRate.toFixed(0) + "%", pf(st.profitFactor), `<span class="down">${inr(st.maxDD, 0)}</span>`] : ["—", "—", "—", "—", "—"];
+    const rows = ["P&amp;L after charges", "Trades", "Win rate", "Profit factor", "Max drawdown"];
+    const fOn = col(c.full.on), fOff = col(c.full.off), uOn = col(c.unseen.on), uOff = col(c.unseen.off);
+    const u = c.unseen.on && c.unseen.off, better = u && c.unseen.on.total > c.unseen.off.total;
+    const verdict = !u ? "Too few days after the model's training to judge — paper trade it." :
+      c.unseen.on.trades < 20 ? "Only " + c.unseen.on.trades + " filtered trades on unseen days — too few to trust either way. Paper trade it." :
+      better ? "The AI filter helped on days it never trained on (" + inr(c.unseen.on.total - c.unseen.off.total, 0) + "). Confirm it with paper trading." :
+      "The AI filter did NOT help on days it never trained on. Keep it off for this algo.";
+    return `<h3>AI filter vs no filter</h3>
+      <div class="scroll"><table><tr><th></th><th>AI on</th><th>AI off</th><th>AI on<br><small>unseen days</small></th><th>AI off<br><small>unseen days</small></th></tr>
+      ${rows.map((lbl, k) => `<tr><td style="text-align:left">${lbl}</td><td>${fOn[k]}</td><td>${fOff[k]}</td><td>${uOn[k]}</td><td>${uOff[k]}</td></tr>`).join("")}</table></div>
+      <p class="small">${r.ai ? r.ai.skipped + " signals skipped by the AI. " : ""}<b>${esc(verdict)}</b></p>
+      <p class="small muted">The model learned from candles up to ${esc(c.model.data.trainTo)}, so the full-period numbers flatter it. Only the "unseen days" columns (from ${esc(c.unseenFrom)}) are a fair test.</p>`;
+  }
+
+  // ------------------------------------------------------------ AI signal card + model status
+  const AI_IDX = ["NIFTY", "BANKNIFTY", "SENSEX"];
+  let aiSig = {};
+  function aiStatusLine() {
+    const st = AI.status(), m = st.model;
+    if (!m) return `<span class="muted">${esc(st.why)}. </span>`;
+    const lv = st.live, t = m.test || {};
+    return `<span class="tag ${st.ok ? "g" : "r"}">${st.ok ? "AI READY" : "AI OFF"}</span> ${st.ok ? "" : esc(st.why) + ". "}
+      Trained ${esc(m.trainedAt.slice(0, 10))} on ${m.data.symbols} symbols · unseen-day test: right ${t.hitRate != null ? t.hitRate.toFixed(1) + "%" : "—"} of confident calls (coin flip 50%) ·
+      live: ${lv.recent ? lv.hitRate.toFixed(0) + "% of " + lv.recent + " calls" : "no scored calls yet"}`;
+  }
+  function paintAi(v) {
+    const stat = $("#aAiStat", v); if (stat) stat.innerHTML = aiStatusLine();
+    const card = $("#aAiCard", v); if (!card) return;
+    const st = AI.status(), m = st.model;
+    if (!m) { card.innerHTML = `<p class="small">${esc(st.why)}.</p><div class="btns"><button class="b" id="aAiLoad">Download AI model</button></div>`; }
+    else {
+      const lv = st.live, t = m.test || {};
+      card.innerHTML = `<div class="small" style="margin-bottom:8px">${aiStatusLine()}</div>
+        <div class="grid">${AI_IDX.map((k) => { const s = aiSig[k], d = s && s.res ? AI.describe(s.res.p) : null;
+          return `<div class="stat"><span>${esc(AL.INSTR[k].label)}</span><b class="${d ? d.tone : ""}">${s ? (s.err ? "—" : esc(d.label)) : "…"}</b>
+            ${s && s.res ? `<small class="muted">↓${Math.round(s.res.p[0] * 100)} · →${Math.round(s.res.p[1] * 100)} · ↑${Math.round(s.res.p[2] * 100)} · candle ${esc(AL.clock(s.res.min + 5))}</small>` : s && s.err ? `<small class="down">${esc(s.err)}</small>` : ""}</div>`; }).join("")}</div>
+        <div class="btns"><button class="b pri" id="aAiNow">Get AI signal now</button><button class="b" id="aAiLoad">Update model</button></div>
+        <details><summary class="small">Model report card</summary>
+          <div class="scroll"><table><tr><th></th><th>Accuracy</th><th>Always-same baseline</th><th>Confident calls right</th><th>Edge</th></tr>
+          ${[["All (unseen days)", t]].concat(Object.entries(m.indices || {})).map(([name, x]) => `<tr><td style="text-align:left">${esc(name)}</td><td>${x.accuracy}%</td><td>${x.baseline}%</td><td>${x.hitRate != null ? x.hitRate + "% of " + x.confident : "—"}</td><td>${x.edgeBps} bps</td></tr>`).join("")}</table></div>
+          <p class="small muted">Trained on ${esc(m.data.from)} → ${esc(m.data.trainTo)}; tested on ${esc(m.data.testFrom)} → ${esc(m.data.to)}, days it never saw. Edge is the average 15-minute move in the called direction before costs (1 bp = 0.01%). Retrained every weekday morning by GitHub Actions.</p>
+          ${(m.reasons || []).length ? `<p class="small down">${esc(m.reasons.join("; "))}</p>` : ""}</details>
+        <details><summary class="small">Live scorecard (${lv.scored} scored)</summary>
+          <p class="small">The app logs a call for each index every 5 minutes while the market is open and scores it 15 minutes later. If it is right on fewer than 50% of its last 40+ confident calls, the AI filter switches itself off.</p>
+          <div class="scroll"><table><tr><th>Time</th><th>Index</th><th>Call</th><th>15-min move</th><th></th></tr>${lv.list.map((x) => { const tm = AI.stamp(x.t);
+            return `<tr><td>${esc(tm.date.slice(5))} ${esc(AL.clock(tm.min + 5))}</td><td>${esc(x.sym)}</td><td>${esc(AI.describe(x.p).label)}</td><td class="${cls(x.fwd)}">${x.fwd.toFixed(2)}%</td><td>${x.call ? (x.hit ? "✅" : "❌") : "·"}</td></tr>`; }).join("")}</table></div></details>
+        <div class="note small">A probability, not a promise. Use it to filter your own rules, never as a buy/sell button.</div>`;
+    }
+    const ld = $("#aAiLoad", card); if (ld) ld.onclick = async () => { A.toast("Downloading AI model…"); try { await AI.load(true); A.toast("AI model ready"); } catch (e) { A.toast(e.message || String(e)); } paintAi(v); };
+    const nw = $("#aAiNow", card); if (nw) nw.onclick = async () => { A.toast("Reading the market…"); await aiPoll(true); paintAi(v); };
+  }
+
+  // log a call per index (every 5 min in market hours) and score older calls — feeds the live scorecard
+  let aiPolling = false, aiLast = 0;
+  async function aiPoll(force) {
+    if (aiPolling || (!force && Date.now() - aiLast < 290000)) return;
+    const ms = C.marketStatus(null, A.extraHolidays());
+    if (!force && (!ms.open || ms.t.min < 555 + 125)) return;
+    aiPolling = true; aiLast = Date.now();
+    try {
+      const m = await AI.load();
+      for (const k of AI_IDX) {
+        try {
+          const data = await loadBars({ inst: k }, 5);
+          AI.resolve(k, data.bars, m);
+          const res = AI.latest(m, data.bars, Date.now());
+          aiSig[k] = { res };
+          if (res && ms.open && res.date === ms.t.date) AI.log(k, res);
+        } catch (e) { aiSig[k] = { err: String(e.message || e).slice(0, 60) }; }
+      }
+    } catch (e) { if (force) A.toast(e.message || String(e)); }
+    finally { aiPolling = false; }
+    if (A.current() === "algo") paintAi(document);
+  }
   const check = (ok, yes, no) => `<div class="check"><span class="i">${ok ? "✅" : "⚠️"}</span><div>${esc(ok ? yes : no)}</div></div>`;
 
   function drawEquity(cv, daily, capital, splitAt) {
@@ -264,7 +371,7 @@
       const ready = [[t.days >= 40, "40+ paper days (" + t.days + ")"], [t.pnl > 0, "Paper P&L positive after charges"],
         [!b.backtest || (t.days >= 20 && t.pnl / Math.max(1, t.days) >= b.backtest.perDay * 0.5), "Paper results close to the backtest"]];
       return `<div class="item"><div class="top"><div><b>${esc(instLabel(e))} · ${esc(AL.STRATS[e.strategy].label)}</b> <span class="tag ${b.active ? "g" : ""}">${b.active ? "RUNNING" : "STOPPED"}</span>
-        <div class="muted small">${e.lots} lot${e.lots > 1 ? "s" : ""} · since ${esc(b.started)}${d && d.lastBar ? " · last candle " + esc(d.lastBar) : ""}</div></div>
+        <div class="muted small">${e.lots} lot${e.lots > 1 ? "s" : ""}${e.aiFilter ? " · AI filter " + (d && d.ai ? esc(d.ai) : "on") + " (" + e.aiConf + "%)" : ""} · since ${esc(b.started)}${d && d.lastBar ? " · last candle " + esc(d.lastBar) : ""}</div></div>
         <div style="text-align:right"><b class="${cls(t.pnl)}">${inr(t.pnl, 0)}</b><div class="muted small">today <span class="${cls(todayP)}">${inr(todayP, 0)}</span></div></div></div>
         <div class="small">${t.days} days · ${t.trades} trades · win ${t.win.toFixed(0)}%</div>${openRows}
         ${d && d.trades.length ? `<div class="small muted">${d.trades.map((x) => `${esc(x.tag)}: <span class="${cls(x.pnl)}">${inr(x.pnl, 0)}</span>${x.real ? " (real LTP " + inr(x.realPnl, 0) + ")" : ""}`).join(" · ")}</div>` : ""}
@@ -304,10 +411,12 @@
     try {
       const vix = await vixPrevMap().catch(() => null);
       const today = ms.t.date;
+      if (bots.some((b) => b.cfg.aiFilter)) await AI.load().catch(() => null);
+      const aiSt = AI.status();
       for (const b of bots) {
         try {
           const data = await loadBars(b.cfg, 5);
-          const r = AL.paperDay(data.bars, b.cfg, vix && (vix[today] || vix.next), Date.now());
+          const r = AL.paperDay(data.bars, b.cfg, vix && (vix[today] || vix.next), Date.now(), aiSt.ok ? aiSt.model : null);
           if (r.date !== today || !r.lastBar) continue;   // no completed candle today (holiday, weekend, before 9:20)
           const all = S.get("bots", []), live = all.find((x) => x.id === b.id); if (!live) continue;
           const prev = live.days[today] || { trades: [], open: [] };
@@ -331,14 +440,15 @@
             if (real) { t.real = true; t.realPnl = Math.round(g - t.charges); }
             if (!seenDone.has(t.id)) A.notify("Algo exit (paper)", instLabel(b.cfg) + ": " + t.tag + " " + inr(t.pnl, 0));
           }
-          live.days[today] = { trades: r.trades, open: r.open, lastBar: r.lastBar, spot: r.spot, source: data.source, at: Date.now() };
+          live.days[today] = { trades: r.trades, open: r.open, lastBar: r.lastBar, spot: r.spot, source: data.source, at: Date.now(),
+            ai: b.cfg.aiFilter ? (r.aiUsed ? "on" : "off: " + (aiSt.why || "no model")) : null };
           S.set("bots", all);
         } catch (err) { console.warn("paper algo", b.id, err); }
       }
     } finally { polling = false; }
     if (A.current() === "algo") paintBots(document.querySelector("#aBots"));
   }
-  setInterval(() => poll(false), 60000);
+  setInterval(() => { poll(false); aiPoll(false); }, 60000);
   setTimeout(() => poll(false), 6000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(false); });
 

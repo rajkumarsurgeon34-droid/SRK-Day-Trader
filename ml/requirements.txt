@@ -1,0 +1,4 @@
+numpy>=1.26,<3
+pandas>=2.1
+yfinance>=0.2.50
+tensorflow-cpu>=2.16,<2.23

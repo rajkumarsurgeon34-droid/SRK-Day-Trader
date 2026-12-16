@@ -290,7 +290,7 @@
     else {
       const lv = st.live, t = m.test || {};
       card.innerHTML = `<div class="small" style="margin-bottom:8px">${aiStatusLine()}</div>
-        <div class="grid">${AI_IDX.map((k) => { const s = aiSig[k], d = s && s.res ? AI.describe(s.res.p) : null;
+        <div class="grid">${AI_IDX.map((k) => { const s = aiSig[k], d = s && s.res ? AI.describe(s.res.p, m) : null;
           return `<div class="stat"><span>${esc(AL.INSTR[k].label)}</span><b class="${d ? d.tone : ""}">${s ? (s.err ? "—" : esc(d.label)) : "…"}</b>
             ${s && s.res ? `<small class="muted">↓${Math.round(s.res.p[0] * 100)} · →${Math.round(s.res.p[1] * 100)} · ↑${Math.round(s.res.p[2] * 100)} · candle ${esc(AL.clock(s.res.min + 5))}</small>` : s && s.err ? `<small class="down">${esc(s.err)}</small>` : ""}</div>`; }).join("")}</div>
         <div class="btns"><button class="b pri" id="aAiNow">Get AI signal now</button><button class="b" id="aAiLoad">Update model</button></div>
@@ -302,7 +302,7 @@
         <details><summary class="small">Live scorecard (${lv.scored} scored)</summary>
           <p class="small">The app logs a call for each index every 5 minutes while the market is open and scores it 15 minutes later. If it is right on fewer than 50% of its last 40+ confident calls, the AI filter switches itself off.</p>
           <div class="scroll"><table><tr><th>Time</th><th>Index</th><th>Call</th><th>15-min move</th><th></th></tr>${lv.list.map((x) => { const tm = AI.stamp(x.t);
-            return `<tr><td>${esc(tm.date.slice(5))} ${esc(AL.clock(tm.min + 5))}</td><td>${esc(x.sym)}</td><td>${esc(AI.describe(x.p).label)}</td><td class="${cls(x.fwd)}">${x.fwd.toFixed(2)}%</td><td>${x.call ? (x.hit ? "✅" : "❌") : "·"}</td></tr>`; }).join("")}</table></div></details>
+            return `<tr><td>${esc(tm.date.slice(5))} ${esc(AL.clock(tm.min + 5))}</td><td>${esc(x.sym)}</td><td>${esc(AI.describe(x.p, m).label)}</td><td class="${cls(x.fwd)}">${x.fwd.toFixed(2)}%</td><td>${x.call ? (x.hit ? "✅" : "❌") : "·"}</td></tr>`; }).join("")}</table></div></details>
         <div class="note small">A probability, not a promise. Use it to filter your own rules, never as a buy/sell button.</div>`;
     }
     const ld = $("#aAiLoad", card); if (ld) ld.onclick = async () => { A.toast("Downloading AI model…"); try { await AI.load(true); A.toast("AI model ready"); } catch (e) { A.toast(e.message || String(e)); } paintAi(v); };

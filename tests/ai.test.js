@@ -55,3 +55,8 @@ const AL = require("../www/js/algo.js");
   assert.ok(pd.aiUsed === true); n++;
 })();
 console.log("ai.test.js: " + n + " checks passed (with algo filter)");
+assert.strictEqual(AI.describe([0.4, 0.2, 0.4], F.model).label, "No clear call");
+assert.strictEqual(AI.describe([0.39, 0.17, 0.43], F.model).label, "No clear call");
+assert.strictEqual(AI.describe([0.2, 0.3, 0.5], F.model).label, "Bullish 50%");
+assert.strictEqual(AI.describe([0.1, 0.6, 0.3], F.model).label, "Sideways 60%");
+console.log("describe labels ok");

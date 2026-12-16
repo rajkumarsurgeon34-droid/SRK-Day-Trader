@@ -113,10 +113,14 @@
     if (p[0] >= conf && p[0] > p[2]) return -1;
     return 0;
   }
-  function describe(p) {
+  // a direction is named only when it is a confident call (same rule as the filter); otherwise "No clear call"
+  function describe(p, model) {
     if (!p) return { label: "No signal", tone: "" };
-    const k = p.indexOf(Math.max.apply(null, p));
-    return { label: ["Bearish", "Sideways", "Bullish"][k] + " " + Math.round(p[k] * 100) + "%", tone: ["down", "", "up"][k] };
+    const call = callOf(model || {}, p);
+    if (call === 1) return { label: "Bullish " + Math.round(p[2] * 100) + "%", tone: "up" };
+    if (call === -1) return { label: "Bearish " + Math.round(p[0] * 100) + "%", tone: "down" };
+    if (p[1] >= 0.5) return { label: "Sideways " + Math.round(p[1] * 100) + "%", tone: "" };
+    return { label: "No clear call", tone: "muted" };
   }
 
   // ------------------------------------------------------------ model download + cache

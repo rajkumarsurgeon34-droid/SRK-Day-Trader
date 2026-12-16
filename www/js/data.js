@@ -56,6 +56,8 @@
         return C.parseYahooChart(doc);
       } catch (e) { last = e; }
     }
+    if (/resolve host|UnknownHost|ENOTFOUND|EAI_AGAIN|could not find/i.test(String(last && last.message)))
+      throw new Error("Can't reach Yahoo Finance — your network could not find it (DNS). Switch between Wi-Fi and mobile data, or turn off Private DNS / ad-blocker, then try again.");
     throw last;
   }
   async function quote(sym) {

@@ -47,7 +47,10 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.Dns;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.RequestBody;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
@@ -87,6 +90,72 @@ public class MainActivity extends AppCompatActivity {
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS).build();
     private Dialog loginDialog;
+
+    // ---- DNS fallback: when the phone's network can't look up a site (e.g. "Unable to resolve host
+    // query2.finance.yahoo.com"), ask Cloudflare / Google DNS-over-HTTPS by IP address and retry.
+    private static final java.util.Map<String, long[]> dnsExpiry = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, List<java.net.InetAddress>> dnsCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final OkHttpClient dohBoot = new OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build();
+    private List<java.net.InetAddress> dohLookup(String host) throws java.net.UnknownHostException {
+        long[] exp = dnsExpiry.get(host);
+        List<java.net.InetAddress> hit = dnsCache.get(host);
+        if (hit != null && exp != null && exp[0] > System.currentTimeMillis()) return hit;
+        String[] servers = {"https://1.1.1.1/dns-query?name=", "https://8.8.8.8/resolve?name=", "https://1.0.0.1/dns-query?name="};
+        for (String base : servers) {
+            try (Response r = dohBoot.newCall(new Request.Builder().url(base + host + "&type=A")
+                    .header("Accept", "application/dns-json").build()).execute()) {
+                if (!r.isSuccessful() || r.body() == null) continue;
+                JSONArray ans = new JSONObject(r.body().string()).optJSONArray("Answer");
+                List<java.net.InetAddress> out = new ArrayList<>();
+                int ttl = 300;
+                for (int i = 0; ans != null && i < ans.length(); i++) {
+                    JSONObject a = ans.getJSONObject(i);
+                    if (a.optInt("type") == 1) {   // A record: an IP literal, so no DNS lookup happens here
+                        out.add(java.net.InetAddress.getByName(a.getString("data")));
+                        ttl = Math.max(60, Math.min(3600, a.optInt("TTL", 300)));
+                    }
+                }
+                if (!out.isEmpty()) {
+                    dnsCache.put(host, out);
+                    dnsExpiry.put(host, new long[]{System.currentTimeMillis() + ttl * 1000L});
+                    return out;
+                }
+            } catch (Exception ignored) { /* try the next server */ }
+        }
+        throw new java.net.UnknownHostException("Could not find " + host + " — check your internet connection");
+    }
+    private final OkHttpClient dohClient = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true).followSslRedirects(true)
+            .dns(hostname -> {
+                try { return Dns.SYSTEM.lookup(hostname); }
+                catch (java.net.UnknownHostException e) { return dohLookup(hostname); }
+            }).build();
+
+    /** Same request again through OkHttp with the DNS fallback. Returns {status, body}. */
+    private JSONObject httpViaDoh(String method, String url, JSONObject headers, String reqBody) throws Exception {
+        Request.Builder b = new Request.Builder().url(url);
+        if (headers != null) {
+            Iterator<String> keys = headers.keys();
+            while (keys.hasNext()) { String k = keys.next(); if (!"Accept-Encoding".equalsIgnoreCase(k)) b.header(k, headers.optString(k)); }
+        }
+        String m = method == null ? "GET" : method.toUpperCase();
+        RequestBody rb = null;
+        if (reqBody != null && !reqBody.isEmpty()) {
+            String ct = headers != null ? headers.optString("Content-Type", headers.optString("content-type", "application/json")) : "application/json";
+            rb = RequestBody.create(reqBody.getBytes(StandardCharsets.UTF_8), MediaType.parse(ct));
+        } else if (m.equals("POST") || m.equals("PUT") || m.equals("PATCH")) {
+            rb = RequestBody.create(new byte[0], (MediaType) null);
+        }
+        b.method(m, rb);
+        try (Response r = dohClient.newCall(b.build()).execute()) {
+            JSONObject res = new JSONObject();
+            res.put("status", r.code());
+            res.put("body", r.body() == null ? "" : r.body().string());
+            return res;
+        }
+    }
 
     private WebView web;
     private final ExecutorService pool = Executors.newFixedThreadPool(6);
@@ -174,6 +243,10 @@ public class MainActivity extends AppCompatActivity {
         return out.toByteArray();
     }
 
+    private static String hostOf(String url) {
+        try { return new URL(url).getHost(); } catch (Exception e) { return "the site"; }
+    }
+
     private static HttpURLConnection open(String url, String method, JSONObject headers) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);
@@ -221,6 +294,19 @@ public class MainActivity extends AppCompatActivity {
                     }
                     res.put("status", code);
                     res.put("body", text);
+                } catch (java.net.UnknownHostException dnsFail) {
+                    // the network's DNS could not find the site — retry with DNS-over-HTTPS
+                    try {
+                        JSONObject h = headersJson == null || headersJson.isEmpty() ? null : new JSONObject(headersJson);
+                        JSONObject r2 = httpViaDoh(method, url, h, reqBody);
+                        res.put("status", r2.getInt("status"));
+                        res.put("body", r2.getString("body"));
+                    } catch (Exception e2) {
+                        try {
+                            res.put("status", 0);
+                            res.put("error", "Your network could not find " + hostOf(url) + " (DNS). Switch between Wi-Fi and mobile data, or turn off Private DNS / ad-blocker, then try again.");
+                        } catch (Exception ignored) { }
+                    }
                 } catch (Exception e) {
                     try {
                         res.put("status", 0);
